@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DAY 001 · 永续合约资金费率与期现套利 — Crypto Microstructure Daily</title>
+  <meta name="description" content="拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘黑天鹅负费率成因，内置可交互阻尼曲线与期现套利风控模拟器。" />
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Microstructure Daily</a>
+      <div class="nav-meta">
+        <a href="../index.html">← 返回全部期数</a>
+        <span>DAY 001 · 2026-12-19</span>
+      </div>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <div class="post-meta">
+          <span>DAY 001</span>
+          <span>·</span>
+          <span>2026-12-19</span>
+          <span class="badge badge-blue">衍生品微结构</span>
+          <span class="badge badge-green">含 2 个交互模拟器</span>
+        </div>
+        <h1>永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？</h1>
+        <p class="article-lead">永续合约没有交割日，全靠「资金费率」把合约价拉回现货指数价；当市场恐慌砸盘把合约压到大幅贴水时，空头被迫持续向多头付息，这就构成了加密货币最经典的资金费率套利微结构。</p>
+      </div>
+
+      <section class="card">
+        <h2>1. 核心公式：为什么平时费率总「粘在」+0.01%？</h2>
+        <p>以币安 USDS-M 永续合约官方机制为例，资金费率 <code>F</code> 由<strong>平均溢价指数 <code>P</code></strong>（合约相对现货指数的加权偏离度）、<strong>基础利率 <code>I</code></strong>（默认每 8 小时 <code>0.01%</code>，即每日 <code>0.03%</code>）以及<strong>阻尼函数 <code>clamp</code></strong> 共同决定：</p>
+        <div class="formula-box">
+          F = [ P + clamp(I - P, -0.05%, +0.05%) ] ÷ (8 / N)<br />
+          默认参数：I = +0.01%（每 8h），N = 结算周期小时数（通常 8h，剧烈波动币种可调为 4h 或 1h）
+        </div>
+        <ul>
+          <li><strong>阻尼死区 <code>P ∈ [-0.04%, +0.06%]</code></strong>：只要合约相对现货的偏离度落在这个区间内，<code>I - P</code> 不会被截断，<code>P + (I - P)</code> 恰好抵消为常量 <code>I = +0.01%</code>。这就是正常行情下多数主流币费率长期纹丝不动停在 <code>+0.01%</code> 的数学原因。</li>
+          <li><strong>突破阻尼区</strong>：一旦极端买盘把合约推高超过 <code>+0.06%</code>，或恐慌空头把合约砸低跌破 <code>-0.04%</code>，<code>clamp</code> 触及上下限，多出来的溢价/贴水将 1:1 线性传导进资金费率，驱动费率急剧飙升或深度转负。</li>
+          <li><strong>结算频率加快（<code>N</code> 变小）</strong>：交易所面对剧烈脱锚时常把结算间隔从 8h 缩短到 4h 或 1h；公式中除以 <code>8 / N</code> 仅缩放单次基准，但在高溢价/贴水持续存在时，单位时间内的累计资金费流转会显著加快。</li>
+        </ul>
+
+        <h3>交互模拟器 ①：Clamp 阻尼区与资金费率响应曲线</h3>
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>平均溢价指数 P（合约相对现货偏离）</span>
+              <span class="control-val" id="valP">+0.01%</span>
+            </div>
+            <input type="range" id="inP" min="-0.30" max="0.30" step="0.01" value="0.01" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>结算周期 N（小时）</span>
+              <span class="control-val" id="valN">8h（每日 3 次）</span>
+            </div>
+            <select id="inN">
+              <option value="8" selected>8 小时（默认，每日 3 次）</option>
+              <option value="4">4 小时（加速，每日 6 次）</option>
+              <option value="1">1 小时（极端，每日 24 次）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">当前区域状态</div>
+            <div class="kpi-num" id="kpiZone">阻尼死区</div>
+            <div class="kpi-sub" id="kpiZoneSub">P 在 [-0.04%, +0.06%] 内</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">单期资金费率 F</div>
+            <div class="kpi-num" id="kpiF">+0.0100%</div>
+            <div class="kpi-sub" id="kpiPayDir">多头付给空头</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">日累计费率</div>
+            <div class="kpi-num" id="kpiDaily">+0.0300%</div>
+            <div class="kpi-sub" id="kpiPeriods">每日结算 3 次</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">简单年化（未扣费）</div>
+            <div class="kpi-num" id="kpiApr">+10.95%</div>
+            <div class="kpi-sub">按 365 天线性外推</div>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="clampCanvas" width="880" height="260"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. 真实案例：黑天鹅砸盘时，负费率是如何被「打穿」的？</h2>
+        <p>以 <strong>2026 年 10 月 29 日币安热钱包被盗约 63.6 亿美元事件</strong>后的市场微结构为例，恐慌冲击沿三条链路把永续资金费率迅速打入深负区间：</p>
+        <ol>
+          <li><strong>恐慌对冲与单边做空集中到永续市场</strong>：突发利空下，现货持有者想立刻对冲风险，但提币暂停与借现货做空门槛高，最快的通道是在永续合约市价开空，直接把永续价格砸到明显低于现货指数（<code>P &lt;&lt; -0.04%</code>）。</li>
+          <li><strong>套利盘的「反向搬运」出现摩擦</strong>：理论上当合约大幅贴水、费率深负时，套利者应「借现货卖出 + 永续开多」吃负费率并把价差拉平；但在极端波动与暂停提币窗口里，全市场借币额度瞬间告罄、借币年化暴涨，导致套利资金不敢满额进场，贴水与负费率被迫停留数小时至数天。</li>
+          <li><strong>均值回归</strong>：随着 Tether/Circle 迅速冻结约 27–30 亿美元被盗稳定币、币安声明自有储备全额兜底并分批恢复提币，恐慌空头平仓离场，永续贴水收敛，资金费率在 48–72 小时内回归常态。</li>
+        </ol>
+        <div class="callout callout-warn">
+          <strong>事实与口径边界</strong>：上述事件路径（10-29 爆出被盗、BTC 一度跌至约 $76,650、ETH 下破至 $2,150–$2,250、主流所永续资费深度转负并在 48–72 小时修复）均来自公开报道汇总；具体某交易对在每一结算点的精确基点与借币利率曲线，需另行拉取交易所历史 API 验证，本页不虚构单点数据。
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. 交互模拟器 ②：期现资金费率套利收益与强平风控</h2>
+        <p>拖动参数观察<strong>正向套利</strong>（费率 &gt; 0：买现货 + 永续等值开空）与<strong>反向套利</strong>（费率 &lt; 0：借币卖现货 + 永续等值开多）在扣除双边手续费、滑点、借币成本后的真实净收益与强平安全垫。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>套利名义规模（单腿）</span>
+              <span class="control-val" id="valSize">10,000 USDT</span>
+            </div>
+            <input type="range" id="inSize" min="1000" max="200000" step="1000" value="10000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>预期平均单期费率（每 8h）</span>
+              <span class="control-val" id="valRate">+0.030%</span>
+            </div>
+            <input type="range" id="inRate" min="-0.15" max="0.15" step="0.005" value="0.03" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>永续侧杠杆倍数（现货 1x）</span>
+              <span class="control-val" id="valLev">3.0x</span>
+            </div>
+            <input type="range" id="inLev" min="1" max="10" step="0.5" value="3" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>单次双腿开仓摩擦（费+滑点）</span>
+              <span class="control-val" id="valFee">12 bps (0.12%)</span>
+            </div>
+            <input type="range" id="inFee" min="2" max="40" step="1" value="12" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>持有天数</span>
+              <span class="control-val" id="valDays">14 天</span>
+            </div>
+            <input type="range" id="inDays" min="1" max="90" step="1" value="14" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>借币年化利率（仅负费率反套生效）</span>
+              <span class="control-val" id="valBorrow">18% APR</span>
+            </div>
+            <input type="range" id="inBorrow" min="0" max="120" step="2" value="18" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>压力测试：标的瞬间涨跌幅</span>
+              <span class="control-val" id="valShock">+25%</span>
+            </div>
+            <input type="range" id="inShock" min="-50" max="80" step="5" value="25" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">自动判定策略方向</div>
+            <div class="kpi-num" id="sDir">正向套利</div>
+            <div class="kpi-sub" id="sDirSub">买现货 + 空永续</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">总本金占用（含保证金）</div>
+            <div class="kpi-num" id="sCap">13,333 USDT</div>
+            <div class="kpi-sub" id="sCapSub">现货 10,000 + 合约 3,333</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">开平仓总摩擦成本</div>
+            <div class="kpi-num num-neg" id="sCost">-24.00 USDT</div>
+            <div class="kpi-sub" id="sBreakeven">需 8.0 个 8h 结算回本</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">持仓期预估净收益</div>
+            <div class="kpi-num num-pos" id="sNet">+102.00 USDT</div>
+            <div class="kpi-sub" id="sApr">占资年化 +19.95%</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">永续侧预估强平偏离</div>
+            <div class="kpi-num" id="sLiq">+32.8%</div>
+            <div class="kpi-sub" id="sLiqStatus">当前压力测试：安全</div>
+          </div>
+        </div>
+
+        <div id="riskBanner" class="callout"></div>
+      </section>
+
+      <section class="card">
+        <h2>4. 纸面年化≠口袋利润：4 个必须先算进账的实战暗雷</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>风险点</th>
+                <th>为什么会亏钱</th>
+                <th>最低限度防线</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>手续费与滑点回本周期</strong></td>
+                <td>资金费率通常只在高位维持几天；若开平双边吃单费+滑点高达 0.25%，还没回本费率就反转。</td>
+                <td>优先用挂单（Maker）建仓，事先测算「回本所需 8h 期数」，超过 6–9 期需谨慎。</td>
+              </tr>
+              <tr>
+                <td><strong>单边插针爆合约腿</strong></td>
+                <td>虽然总组合 Delta 中性，但现货赚钱不能自动补到独立合约保证金；3x 以上杠杆遇 30%+ 急拉会先被强平合约，留下裸露单边风险。</td>
+                <td>合约杠杆尽量控制在 2x–3x 以内，或使用统一账户（Portfolio Margin）并留足强平安全垫。</td>
+              </tr>
+              <tr>
+                <td><strong>负费率反套的借币挤兑</strong></td>
+                <td>黑天鹅时全市场抢着借币做反套，借币利率可瞬间飙破 50%–100% APR，直接倒挂吞掉你收到的负资金费。</td>
+                <td>必须把实时借币年化折算到每 8 小时与负费率对冲计算，并盯紧借币利率浮动。</td>
+              </tr>
+              <tr>
+                <td><strong>ADL 自动减仓与停提币</strong></td>
+                <td>极端行情下交易所触发 ADL 会强行平掉盈利的合约腿；跨所套利若遇某所暂停提币，无法调拨保证金。</td>
+                <td>优先同所内套利或给跨所双边各自预留独立缓冲保证金，避免把利润建在「随时能提币」的假设上。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>5. 核验来源与研究声明</h2>
+        <ul>
+          <li>Binance Futures 官方文档：<em>Introduction to Binance Futures Funding Rates</em>（<code>F = [P + clamp(I - P, -0.05%, +0.05%)] ÷ (8/N)</code>，默认 <code>I = 0.01% / 8h</code>）。</li>
+          <li>公开事件记录：2026 年 10 月 29 日币安热钱包被盗事件（TRM Labs、Elliptic 及公开市场报道）。</li>
+          <li>模型假设声明：本页强平偏离估算采用简化维持保证金率 <code>0.5%</code> 且忽略阶梯保证金与标记价格瞬时偏离，仅用于理解微结构与风控量级，不构成交易建议。</li>
+        </ul>
+      </section>
+    </article>
+
+    <footer class="footer">
+      <a href="../index.html">← 返回 Crypto Microstructure Daily 首页</a>
+      <span>DAY 001 · 每日 09:00 (Asia/Shanghai) 自动投产</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      // === Simulator 1: Clamp Curve ===
+      const inP = document.getElementById('inP');
+      const inN = document.getElementById('inN');
+      const valP = document.getElementById('valP');
+      const valN = document.getElementById('valN');
+      const kpiZone = document.getElementById('kpiZone');
+      const kpiZoneSub = document.getElementById('kpiZoneSub');
+      const kpiF = document.getElementById('kpiF');
+      const kpiPayDir = document.getElementById('kpiPayDir');
+      const kpiDaily = document.getElementById('kpiDaily');
+      const kpiPeriods = document.getElementById('kpiPeriods');
+      const kpiApr = document.getElementById('kpiApr');
+      const canvas = document.getElementById('clampCanvas');
+      const ctx = canvas.getContext('2d');
+
+      function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+
+      function calcFunding(pPct, nHours) {
+        const interest = 0.01; // 0.01% per 8h
+        const raw8h = pPct + clamp(interest - pPct, -0.05, 0.05);
+        return raw8h / (8 / nHours);
+      }
+
+      function drawClampChart(curP, nHours) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const pad = { l: 58, r: 24, t: 22, b: 36 };
+        const plotW = w - pad.l - pad.r;
+        const plotH = h - pad.t - pad.b;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const pMin = -0.30, pMax = 0.30;
+        const fMin = -0.30, fMax = 0.30;
+        const xOf = p => pad.l + ((p - pMin) / (pMax - pMin)) * plotW;
+        const yOf = f => pad.t + (1 - (f - fMin) / (fMax - fMin)) * plotH;
+
+        // Deadband shade [-0.04, +0.06]
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
+        ctx.fillRect(xOf(-0.04), pad.t, xOf(0.06) - xOf(-0.04), plotH);
+
+        // Grid & zero axes
+        ctx.strokeStyle = '#1f2b42';
+        ctx.lineWidth = 1;
+        [-0.2, -0.1, 0, 0.1, 0.2].forEach(v => {
+          const y = yOf(v);
+          ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+          ctx.fillStyle = '#7e91af';
+          ctx.font = '11px monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText((v >= 0 ? '+' : '') + v.toFixed(1) + '%', pad.l - 8, y + 4);
+        });
+        [-0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3].forEach(v => {
+          const x = xOf(v);
+          ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, h - pad.b); ctx.stroke();
+          ctx.fillStyle = '#7e91af';
+          ctx.font = '11px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText((v >= 0 ? '+' : '') + v.toFixed(1) + '%', x, h - 12);
+        });
+
+        // Axis zero lines stronger
+        ctx.strokeStyle = '#3b4c6b';
+        ctx.beginPath(); ctx.moveTo(pad.l, yOf(0)); ctx.lineTo(w - pad.r, yOf(0)); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(xOf(0), pad.t); ctx.lineTo(xOf(0), h - pad.b); ctx.stroke();
+
+        // Curve
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        for (let i = 0; i <= 240; i++) {
+          const p = pMin + (i / 240) * (pMax - pMin);
+          const f = calcFunding(p, nHours);
+          const x = xOf(p), y = yOf(f);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Current point
+        const curF = calcFunding(curP, nHours);
+        const cx = xOf(curP), cy = yOf(curF);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(cx, pad.t); ctx.lineTo(cx, h - pad.b); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pad.l, cy); ctx.lineTo(w - pad.r, cy); ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = curF >= 0 ? '#34d399' : '#fb7185';
+        ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#0b0f17';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Label
+        ctx.fillStyle = '#93a4be';
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('蓝底区域：阻尼死区 P ∈ [-0.04%, +0.06%]', xOf(-0.04) + 6, pad.t + 16);
+      }
+
+      function updateSim1() {
+        const p = parseFloat(inP.value);
+        const n = parseInt(inN.value, 10);
+        const periodsPerDay = 24 / n;
+        const f = calcFunding(p, n);
+        const daily = f * periodsPerDay;
+        const apr = daily * 365;
+
+        valP.textContent = (p >= 0 ? '+' : '') + p.toFixed(2) + '%';
+        valN.textContent = `${n}h（每日 ${periodsPerDay} 次）`;
+
+        if (p >= -0.04 && p <= 0.06) {
+          kpiZone.textContent = '阻尼死区';
+          kpiZone.className = 'kpi-num';
+          kpiZoneSub.textContent = 'P 被 clamp 抵消，钉住基准利率';
+        } else if (p > 0.06) {
+          kpiZone.textContent = '高溢价突破';
+          kpiZone.className = 'kpi-num num-pos';
+          kpiZoneSub.textContent = '多头拥挤，费率向上线性拉开';
+        } else {
+          kpiZone.textContent = '深贴水突破';
+          kpiZone.className = 'kpi-num num-neg';
+          kpiZoneSub.textContent = '恐慌砸盘，费率向下转负';
+        }
+
+        kpiF.textContent = (f >= 0 ? '+' : '') + f.toFixed(4) + '%';
+        kpiF.className = 'kpi-num ' + (f >= 0 ? 'num-pos' : 'num-neg');
+        kpiPayDir.textContent = f > 0 ? '多头付给空头' : (f < 0 ? '空头付给多头' : '双向零结算');
+        kpiDaily.textContent = (daily >= 0 ? '+' : '') + daily.toFixed(4) + '%';
+        kpiPeriods.textContent = `每日结算 ${periodsPerDay} 次`;
+        kpiApr.textContent = (apr >= 0 ? '+' : '') + apr.toFixed(2) + '%';
+        kpiApr.className = 'kpi-num ' + (apr >= 0 ? 'num-pos' : 'num-neg');
+
+        drawClampChart(p, n);
+      }
+
+      inP.addEventListener('input', updateSim1);
+      inN.addEventListener('change', updateSim1);
+      updateSim1();
+
+      // === Simulator 2: Cash & Carry + Risk ===
+      const el = id => document.getElementById(id);
+      const inputs = ['inSize', 'inRate', 'inLev', 'inFee', 'inDays', 'inBorrow', 'inShock'].map(el);
+
+      function updateSim2() {
+        const size = parseFloat(el('inSize').value);
+        const ratePct = parseFloat(el('inRate').value); // per 8h in %
+        const lev = parseFloat(el('inLev').value);
+        const feeBps = parseFloat(el('inFee').value); // one-way combined both legs in bps
+        const days = parseInt(el('inDays').value, 10);
+        const borrowApr = parseFloat(el('inBorrow').value); // % APR
+        const shockPct = parseFloat(el('inShock').value); // %
+
+        el('valSize').textContent = size.toLocaleString('en-US') + ' USDT';
+        el('valRate').textContent = (ratePct >= 0 ? '+' : '') + ratePct.toFixed(3) + '%';
+        el('valLev').textContent = lev.toFixed(1) + 'x';
+        el('valFee').textContent = `${feeBps} bps (${(feeBps / 100).toFixed(2)}%)`;
+        el('valDays').textContent = `${days} 天`;
+        el('valBorrow').textContent = `${borrowApr}% APR`;
+        el('valShock').textContent = (shockPct >= 0 ? '+' : '') + shockPct + '%';
+
+        const isReverse = ratePct < 0;
+        const absRate = Math.abs(ratePct) / 100;
+        const periods = days * 3; // 8h intervals
+
+        // Capital needed: spot leg (1x) + perp margin (1/lev)
+        const perpMargin = size / lev;
+        const totalCap = size + perpMargin;
+
+        // Round-trip cost = open + close
+        const roundTripCost = size * (feeBps / 10000) * 2;
+        const grossFunding = size * absRate * periods;
+        const borrowCost = isReverse ? size * (borrowApr / 100) * (days / 365) : 0;
+        const netProfit = grossFunding - roundTripCost - borrowCost;
+        const effApr = (netProfit / totalCap) * (365 / days) * 100;
+
+        // Net gain per 8h period (after borrow cost if reverse)
+        const borrowPer8h = isReverse ? size * (borrowApr / 100) / (365 * 3) : 0;
+        const netPer8h = size * absRate - borrowPer8h;
+        const breakevenPeriods = netPer8h > 0 ? roundTripCost / netPer8h : Infinity;
+
+        // Simplified liquidation distance on perp leg (mmr = 0.5%)
+        const mmr = 0.005;
+        const liqDistPct = Math.max(0, (1 / lev - mmr) * 100);
+        // For positive carry (short perp), upward shock threatens liquidation; for reverse carry (long perp), downward shock threatens liquidation
+        const adverseMove = isReverse ? -shockPct : shockPct;
+        const isLiquidated = adverseMove >= liqDistPct;
+        const isDanger = !isLiquidated && adverseMove >= liqDistPct * 0.7;
+
+        el('sDir').textContent = isReverse ? '反向套利' : '正向套利';
+        el('sDir').className = 'kpi-num ' + (isReverse ? 'num-warn' : 'num-pos');
+        el('sDirSub').textContent = isReverse ? '借币卖现货 + 永续开多（吃负费率）' : '买现货 + 永续开空（吃正费率）';
+
+        el('sCap').textContent = Math.round(totalCap).toLocaleString('en-US') + ' USDT';
+        el('sCapSub').textContent = `${isReverse ? '借币保证金' : '现货'} ${size.toLocaleString('en-US')} + 合约保证金 ${Math.round(perpMargin).toLocaleString('en-US')}`;
+
+        el('sCost').textContent = '-' + (roundTripCost + borrowCost).toFixed(2) + ' USDT';
+        el('sBreakeven').textContent = Number.isFinite(breakevenPeriods)
+          ? `需 ${breakevenPeriods.toFixed(1)} 个 8h（${(breakevenPeriods / 3).toFixed(1)} 天）回本`
+          : '无法回本（借币成本高于费率收益）';
+
+        el('sNet').textContent = (netProfit >= 0 ? '+' : '') + netProfit.toFixed(2) + ' USDT';
+        el('sNet').className = 'kpi-num ' + (netProfit >= 0 ? 'num-pos' : 'num-neg');
+        el('sApr').textContent = `占资有效年化 ${(effApr >= 0 ? '+' : '') + effApr.toFixed(2)}%`;
+
+        el('sLiq').textContent = (isReverse ? '-' : '+') + liqDistPct.toFixed(1) + '%';
+        const banner = el('riskBanner');
+
+        if (isLiquidated) {
+          el('sLiq').className = 'kpi-num num-neg';
+          el('sLiqStatus').textContent = '压力测试结果：永续腿已触发强平！';
+          banner.className = 'callout callout-danger';
+          banner.innerHTML = `<strong>高危告警：</strong>当前设置下，永续侧杠杆 ${lev.toFixed(1)}x 的强平边界约为 <strong>${isReverse ? '-' : '+'}${liqDistPct.toFixed(1)}%</strong>；模拟瞬间波动 <strong>${shockPct >= 0 ? '+' : ''}${shockPct}%</strong> 会先打穿永续保证金并导致合约腿强平，Delta 中性瞬间失效。`;
+        } else if (isDanger || !Number.isFinite(breakevenPeriods) || netProfit < 0) {
+          el('sLiq').className = 'kpi-num num-warn';
+          el('sLiqStatus').textContent = isDanger ? '压力测试结果：逼近强平警戒线' : '压力测试结果：收益为负或难回本';
+          banner.className = 'callout callout-warn';
+          banner.innerHTML = isDanger
+            ? `<strong>保证金告警：</strong>标的反方向波动已消耗超过 70% 合约保证金安全垫，建议把永续杠杆降至 2x–3x 或预留随时可划转的备用保证金。`
+            : `<strong>收益倒挂提示：</strong>在当前费率、手续费与借币成本组合下，持有 ${days} 天净收益为 <strong>${netProfit.toFixed(2)} USDT</strong>（回本周期过长或借币成本高于负费率收入），不值得盲目开仓。`;
+        } else {
+          el('sLiq').className = 'kpi-num num-pos';
+          el('sLiqStatus').textContent = '当前压力测试：保证金安全';
+          banner.className = 'callout';
+          banner.innerHTML = `<strong>测算小结：</strong>该组合需约 <strong>${breakevenPeriods.toFixed(1)} 个 8h 结算周期</strong>覆盖开平仓摩擦，${days} 天预估净收益 <strong>+${netProfit.toFixed(2)} USDT</strong>（占资年化 <strong>+${effApr.toFixed(2)}%</strong>），且能承受最高 <strong>${isReverse ? '-' : '+'}${liqDistPct.toFixed(1)}%</strong> 的单边插针冲击。`;
+        }
+      }
+
+      inputs.forEach(inp => inp.addEventListener('input', updateSim2));
+      updateSim2();
+    })();
+  </script>
+</body>
+</html>

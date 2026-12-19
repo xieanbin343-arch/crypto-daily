@@ -1,0 +1,85 @@
+{
+  "site": {
+    "title": "Crypto Microstructure Daily",
+    "subtitle": "每日加密小知识 · 套利与链上微结构实证站",
+    "repo": "xieanbin343-arch/crypto-daily",
+    "url": "https://xieanbin343-arch.github.io/crypto-daily/",
+    "schedule": "每日 09:00 (Asia/Shanghai)"
+  },
+  "published": [
+    {
+      "id": 1,
+      "date": "2026-12-19",
+      "slug": "2026-12-19-funding-rate-arbitrage",
+      "title": "永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？",
+      "category": "衍生品微结构",
+      "tags": ["资金费率", "期现套利", "Clamp阻尼", "爆仓风控"],
+      "summary": "拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。",
+      "simulator": "阻尼曲线演示器 + 期现套利收益与强平风控模拟器",
+      "file": "posts/2026-12-19-funding-rate-arbitrage.html",
+      "reading_minutes": 6
+    }
+  ],
+  "backlog": [
+    {
+      "topic": "恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利",
+      "category": "DEX与流动性",
+      "simulator_idea": "AMM 深度、下单规模、滑点冲击与反向套利利润计算器"
+    },
+    {
+      "topic": "Aave V3 健康因子、清算奖励与坏账边界：被盗资金弃仓为何能被机器人清算？",
+      "category": "DeFi借贷清算",
+      "simulator_idea": "抵押率、LTV、清算阈值与清算机器人净收益（扣除 Gas）模拟器"
+    },
+    {
+      "topic": "Uniswap V3 集中流动性与无常损失（IL）：做 LP 赚手续费何时反亏本金？",
+      "category": "DEX与流动性",
+      "simulator_idea": "价格区间 [Pa, Pb]、手续费档位与无常损失盈亏平衡曲线"
+    },
+    {
+      "topic": "跨链流式换币（THORChain Streaming Swaps）：大单如何拆细并制造跨链池套利窗口？",
+      "category": "跨链与路由",
+      "simulator_idea": "单次大单滑点 vs 流式分片滑点与套利再平衡对比器"
+    },
+    {
+      "topic": "稳定币脱锚与冻结套利边界：USDT/USDC 黑名单机制与 USDD/DAI 溢价回归",
+      "category": "稳定币与风控",
+      "simulator_idea": "稳定币偏离基点、赎回成本与年化套利测算器"
+    },
+    {
+      "topic": "MEV 三明治攻击与尾随套利（Back-run）：为什么抢跑和尾随的收益结构完全不同？",
+      "category": "MEV与区块空间",
+      "simulator_idea": "三明治攻击受害滑点上限与 Gas 竞价临界点模拟器"
+    },
+    {
+      "topic": "交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？",
+      "category": "交易所微结构",
+      "simulator_idea": "跨所价差、借币对冲成本与停提币时长盈亏模拟器"
+    },
+    {
+      "topic": "DeFi 借贷双斜率利率模型（Kink 拐点）：池子利用率突破 90% 为什么 APY 暴涨？",
+      "category": "DeFi借贷清算",
+      "simulator_idea": "双斜率利率曲线与跨协议利率套利计算器"
+    },
+    {
+      "topic": "EIP-7702 账户委派与热钱包安全边界：为什么无需导出私钥也能被批量清扫？",
+      "category": "链上安全攻防",
+      "simulator_idea": "授权风险检查清单与多签/限额防护拦截模拟"
+    },
+    {
+      "topic": "交割合约期限结构（Contango / Backwardation）与跨期价差套利",
+      "category": "衍生品微结构",
+      "simulator_idea": "到期日基差年化换算与移仓成本计算器"
+    },
+    {
+      "topic": "链上污点追踪（Taint Analysis）与合规隔离：套利者为什么绝不能接黑客直盘？",
+      "category": "链上安全攻防",
+      "simulator_idea": "污点传导跳数（FIFO / Poison / Haircut）模型演示"
+    },
+    {
+      "topic": "闪电贷（Flash Loan）原子套利原理：零本金套利到底受什么物理约束？",
+      "category": "MEV与区块空间",
+      "simulator_idea": "闪电贷费率、多池路径价差与 Priority Fee 竞价收益器"
+    }
+  ]
+}

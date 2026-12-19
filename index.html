@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crypto Microstructure Daily — 每日加密小知识 · 套利与链上微结构实证站</title>
+  <meta name="description" content="每天自动更新一篇加密套利与链上微结构实证小知识，附带浏览器内交互式参数模拟器。" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <a class="brand" href="index.html"><span class="brand-dot"></span>Crypto Microstructure Daily</a>
+      <div class="nav-meta">
+        <span>每日 09:00 (Asia/Shanghai)</span>
+        <a href="https://github.com/xieanbin343-arch/crypto-daily" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1>每日加密小知识 · 套利与链上微结构实证站</h1>
+      <p>围绕永续资金费率、AMM 滑点、借贷清算、跨链桥路由、MEV 与安全攻防，每日完成「原理查证 + 真实案例 + 交互式参数模拟器」静态投产。</p>
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="stat-label">已投产期数</div>
+          <div class="stat-value">1</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">最近更新</div>
+          <div class="stat-value">2026-12-19</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">覆盖主题分类</div>
+          <div class="stat-value">1</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">待排期主题池</div>
+          <div class="stat-value">12</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="filter-bar">
+        <div class="pill-group" id="catPills">
+          <button class="pill active" data-cat="all">全部 (1)</button><button class="pill" data-cat="衍生品微结构">衍生品微结构 (1)</button>
+        </div>
+        <input class="search-input" id="searchInput" type="search" placeholder="搜索关键词、机制或标签..." />
+      </div>
+
+      <div class="post-grid" id="postGrid">
+        <a class="post-card" href="posts/2026-12-19-funding-rate-arbitrage.html" data-cat="衍生品微结构" data-search="永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？ 衍生品微结构 拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。 资金费率 期现套利 clamp阻尼 爆仓风控">
+              <div class="post-meta">
+                <span>DAY 001</span>
+                <span>·</span>
+                <span>2026-12-19</span>
+                <span>·</span>
+                <span>约 6 分钟</span>
+                <span class="badge badge-blue">衍生品微结构</span>
+                <span class="badge badge-green">交互模拟：阻尼曲线演示器 + 期现套利收益与强平风控模拟器</span>
+              </div>
+              <h2>永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？</h2>
+              <p>拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。</p>
+              <div class="tag-row"><span class="tag">#资金费率</span><span class="tag">#期现套利</span><span class="tag">#Clamp阻尼</span><span class="tag">#爆仓风控</span></div>
+            </a>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top: 28px;">
+      <h2>后续选题队列（每日自动轮换或结合热点插播）</h2>
+      <p style="color: var(--muted); font-size: 0.9rem;">每次定时运行先核对已发列表去重，优先从队列按序推进，如遇重大链上黑天鹅事件则实时切入复盘。</p>
+      <div class="backlog-list">
+        <div class="backlog-item">
+              <strong>排期 #01 · 恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利</strong>
+              <span>方向：DEX与流动性 ｜ 拟配模拟：AMM 深度、下单规模、滑点冲击与反向套利利润计算器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #02 · Aave V3 健康因子、清算奖励与坏账边界：被盗资金弃仓为何能被机器人清算？</strong>
+              <span>方向：DeFi借贷清算 ｜ 拟配模拟：抵押率、LTV、清算阈值与清算机器人净收益（扣除 Gas）模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #03 · Uniswap V3 集中流动性与无常损失（IL）：做 LP 赚手续费何时反亏本金？</strong>
+              <span>方向：DEX与流动性 ｜ 拟配模拟：价格区间 [Pa, Pb]、手续费档位与无常损失盈亏平衡曲线</span>
+            </div><div class="backlog-item">
+              <strong>排期 #04 · 跨链流式换币（THORChain Streaming Swaps）：大单如何拆细并制造跨链池套利窗口？</strong>
+              <span>方向：跨链与路由 ｜ 拟配模拟：单次大单滑点 vs 流式分片滑点与套利再平衡对比器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #05 · 稳定币脱锚与冻结套利边界：USDT/USDC 黑名单机制与 USDD/DAI 溢价回归</strong>
+              <span>方向：稳定币与风控 ｜ 拟配模拟：稳定币偏离基点、赎回成本与年化套利测算器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #06 · MEV 三明治攻击与尾随套利（Back-run）：为什么抢跑和尾随的收益结构完全不同？</strong>
+              <span>方向：MEV与区块空间 ｜ 拟配模拟：三明治攻击受害滑点上限与 Gas 竞价临界点模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #07 · 交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？</strong>
+              <span>方向：交易所微结构 ｜ 拟配模拟：跨所价差、借币对冲成本与停提币时长盈亏模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #08 · DeFi 借贷双斜率利率模型（Kink 拐点）：池子利用率突破 90% 为什么 APY 暴涨？</strong>
+              <span>方向：DeFi借贷清算 ｜ 拟配模拟：双斜率利率曲线与跨协议利率套利计算器</span>
+            </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>仅限机制学习与公开数据研究 · 不含投资建议与实盘接口</span>
+      <span>最近构建：2026-12-19 12:53 UTC</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const pills = Array.from(document.querySelectorAll('#catPills .pill'));
+      const cards = Array.from(document.querySelectorAll('#postGrid .post-card'));
+      const search = document.getElementById('searchInput');
+      let currentCat = 'all';
+
+      function applyFilter() {
+        const q = (search.value || '').trim().toLowerCase();
+        cards.forEach(card => {
+          const matchCat = currentCat === 'all' || card.dataset.cat === currentCat;
+          const matchText = !q || (card.dataset.search || '').includes(q);
+          card.style.display = (matchCat && matchText) ? 'block' : 'none';
+        });
+      }
+
+      pills.forEach(btn => {
+        btn.addEventListener('click', () => {
+          pills.forEach(p => p.classList.remove('active'));
+          btn.classList.add('active');
+          currentCat = btn.dataset.cat;
+          applyFilter();
+        });
+      });
+      search.addEventListener('input', applyFilter);
+    })();
+  </script>
+</body>
+</html>
