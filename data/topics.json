@@ -18,14 +18,21 @@
       "simulator": "阻尼曲线演示器 + 期现套利收益与强平风控模拟器",
       "file": "posts/2026-12-19-funding-rate-arbitrage.html",
       "reading_minutes": 6
+    },
+    {
+      "id": 2,
+      "date": "2026-12-20",
+      "slug": "2026-12-20-amm-slippage-dex-cex-arbitrage",
+      "title": "恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利",
+      "category": "DEX与流动性",
+      "tags": ["恒定乘积AMM", "大单滑点", "DEX-CEX套利", "LVR", "TWAP拆单"],
+      "summary": "拆解 Uniswap V2 恒定乘积公式、大单非线性滑点与 DEX-CEX 最优反向套利闭式解，复盘链上浅池极端滑点案例，并内置双曲线轨迹与 TWAP 拆单模拟器。",
+      "simulator": "x*y=k 大单滑点与反向套利推演 + TWAP 拆单权衡器",
+      "file": "posts/2026-12-20-amm-slippage-dex-cex-arbitrage.html",
+      "reading_minutes": 7
     }
   ],
   "backlog": [
-    {
-      "topic": "恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利",
-      "category": "DEX与流动性",
-      "simulator_idea": "AMM 深度、下单规模、滑点冲击与反向套利利润计算器"
-    },
     {
       "topic": "Aave V3 健康因子、清算奖励与坏账边界：被盗资金弃仓为何能被机器人清算？",
       "category": "DeFi借贷清算",

@@ -23,19 +23,19 @@
       <div class="stats-row">
         <div class="stat-card">
           <div class="stat-label">已投产期数</div>
-          <div class="stat-value">1</div>
+          <div class="stat-value">2</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">最近更新</div>
-          <div class="stat-value">2026-12-19</div>
+          <div class="stat-value">2026-12-20</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">覆盖主题分类</div>
-          <div class="stat-value">1</div>
+          <div class="stat-value">2</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">待排期主题池</div>
-          <div class="stat-value">12</div>
+          <div class="stat-value">11</div>
         </div>
       </div>
     </section>
@@ -43,13 +43,26 @@
     <section>
       <div class="filter-bar">
         <div class="pill-group" id="catPills">
-          <button class="pill active" data-cat="all">全部 (1)</button><button class="pill" data-cat="衍生品微结构">衍生品微结构 (1)</button>
+          <button class="pill active" data-cat="all">全部 (2)</button><button class="pill" data-cat="DEX与流动性">DEX与流动性 (1)</button><button class="pill" data-cat="衍生品微结构">衍生品微结构 (1)</button>
         </div>
         <input class="search-input" id="searchInput" type="search" placeholder="搜索关键词、机制或标签..." />
       </div>
 
       <div class="post-grid" id="postGrid">
-        <a class="post-card" href="posts/2026-12-19-funding-rate-arbitrage.html" data-cat="衍生品微结构" data-search="永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？ 衍生品微结构 拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。 资金费率 期现套利 clamp阻尼 爆仓风控">
+        <a class="post-card" href="posts/2026-12-20-amm-slippage-dex-cex-arbitrage.html" data-cat="DEX与流动性" data-search="恒定乘积 amm（x*y=k）大单滑点与 dex-cex 价格回归套利 dex与流动性 拆解 uniswap v2 恒定乘积公式、大单非线性滑点与 dex-cex 最优反向套利闭式解，复盘链上浅池极端滑点案例，并内置双曲线轨迹与 twap 拆单模拟器。 恒定乘积amm 大单滑点 dex-cex套利 lvr twap拆单">
+              <div class="post-meta">
+                <span>DAY 002</span>
+                <span>·</span>
+                <span>2026-12-20</span>
+                <span>·</span>
+                <span>约 7 分钟</span>
+                <span class="badge badge-blue">DEX与流动性</span>
+                <span class="badge badge-green">交互模拟：x*y=k 大单滑点与反向套利推演 + TWAP 拆单权衡器</span>
+              </div>
+              <h2>恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利</h2>
+              <p>拆解 Uniswap V2 恒定乘积公式、大单非线性滑点与 DEX-CEX 最优反向套利闭式解，复盘链上浅池极端滑点案例，并内置双曲线轨迹与 TWAP 拆单模拟器。</p>
+              <div class="tag-row"><span class="tag">#恒定乘积AMM</span><span class="tag">#大单滑点</span><span class="tag">#DEX-CEX套利</span><span class="tag">#LVR</span><span class="tag">#TWAP拆单</span></div>
+            </a><a class="post-card" href="posts/2026-12-19-funding-rate-arbitrage.html" data-cat="衍生品微结构" data-search="永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？ 衍生品微结构 拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。 资金费率 期现套利 clamp阻尼 爆仓风控">
               <div class="post-meta">
                 <span>DAY 001</span>
                 <span>·</span>
@@ -71,36 +84,36 @@
       <p style="color: var(--muted); font-size: 0.9rem;">每次定时运行先核对已发列表去重，优先从队列按序推进，如遇重大链上黑天鹅事件则实时切入复盘。</p>
       <div class="backlog-list">
         <div class="backlog-item">
-              <strong>排期 #01 · 恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利</strong>
-              <span>方向：DEX与流动性 ｜ 拟配模拟：AMM 深度、下单规模、滑点冲击与反向套利利润计算器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #02 · Aave V3 健康因子、清算奖励与坏账边界：被盗资金弃仓为何能被机器人清算？</strong>
+              <strong>排期 #01 · Aave V3 健康因子、清算奖励与坏账边界：被盗资金弃仓为何能被机器人清算？</strong>
               <span>方向：DeFi借贷清算 ｜ 拟配模拟：抵押率、LTV、清算阈值与清算机器人净收益（扣除 Gas）模拟器</span>
             </div><div class="backlog-item">
-              <strong>排期 #03 · Uniswap V3 集中流动性与无常损失（IL）：做 LP 赚手续费何时反亏本金？</strong>
+              <strong>排期 #02 · Uniswap V3 集中流动性与无常损失（IL）：做 LP 赚手续费何时反亏本金？</strong>
               <span>方向：DEX与流动性 ｜ 拟配模拟：价格区间 [Pa, Pb]、手续费档位与无常损失盈亏平衡曲线</span>
             </div><div class="backlog-item">
-              <strong>排期 #04 · 跨链流式换币（THORChain Streaming Swaps）：大单如何拆细并制造跨链池套利窗口？</strong>
+              <strong>排期 #03 · 跨链流式换币（THORChain Streaming Swaps）：大单如何拆细并制造跨链池套利窗口？</strong>
               <span>方向：跨链与路由 ｜ 拟配模拟：单次大单滑点 vs 流式分片滑点与套利再平衡对比器</span>
             </div><div class="backlog-item">
-              <strong>排期 #05 · 稳定币脱锚与冻结套利边界：USDT/USDC 黑名单机制与 USDD/DAI 溢价回归</strong>
+              <strong>排期 #04 · 稳定币脱锚与冻结套利边界：USDT/USDC 黑名单机制与 USDD/DAI 溢价回归</strong>
               <span>方向：稳定币与风控 ｜ 拟配模拟：稳定币偏离基点、赎回成本与年化套利测算器</span>
             </div><div class="backlog-item">
-              <strong>排期 #06 · MEV 三明治攻击与尾随套利（Back-run）：为什么抢跑和尾随的收益结构完全不同？</strong>
+              <strong>排期 #05 · MEV 三明治攻击与尾随套利（Back-run）：为什么抢跑和尾随的收益结构完全不同？</strong>
               <span>方向：MEV与区块空间 ｜ 拟配模拟：三明治攻击受害滑点上限与 Gas 竞价临界点模拟器</span>
             </div><div class="backlog-item">
-              <strong>排期 #07 · 交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？</strong>
+              <strong>排期 #06 · 交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？</strong>
               <span>方向：交易所微结构 ｜ 拟配模拟：跨所价差、借币对冲成本与停提币时长盈亏模拟器</span>
             </div><div class="backlog-item">
-              <strong>排期 #08 · DeFi 借贷双斜率利率模型（Kink 拐点）：池子利用率突破 90% 为什么 APY 暴涨？</strong>
+              <strong>排期 #07 · DeFi 借贷双斜率利率模型（Kink 拐点）：池子利用率突破 90% 为什么 APY 暴涨？</strong>
               <span>方向：DeFi借贷清算 ｜ 拟配模拟：双斜率利率曲线与跨协议利率套利计算器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #08 · EIP-7702 账户委派与热钱包安全边界：为什么无需导出私钥也能被批量清扫？</strong>
+              <span>方向：链上安全攻防 ｜ 拟配模拟：授权风险检查清单与多签/限额防护拦截模拟</span>
             </div>
       </div>
     </section>
 
     <footer class="footer">
       <span>仅限机制学习与公开数据研究 · 不含投资建议与实盘接口</span>
-      <span>最近构建：2026-12-19 12:53 UTC</span>
+      <span>最近构建：2026-12-20 01:06 UTC</span>
     </footer>
   </div>
 

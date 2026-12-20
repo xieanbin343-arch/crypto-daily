@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DAY 002 · 恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利 — Crypto Microstructure Daily</title>
+  <meta name="description" content="拆解 Uniswap V2 恒定乘积公式、大单非线性滑点与 DEX-CEX 最优反向套利闭式解，复盘链上极端滑点与 MEV 回扫案例，内置双曲线轨迹与 TWAP 拆单交互模拟器。" />
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Microstructure Daily</a>
+      <div class="nav-meta">
+        <a href="../index.html">← 返回全部期数</a>
+        <span>DAY 002 · 2026-12-20</span>
+      </div>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <div class="post-meta">
+          <span>DAY 002</span>
+          <span>·</span>
+          <span>2026-12-20</span>
+          <span class="badge badge-blue">DEX与流动性</span>
+          <span class="badge badge-green">含 2 个交互模拟器</span>
+        </div>
+        <h1>恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利</h1>
+        <p class="article-lead">自动做市商没有订单簿，池内价格只由两种资产的库存比值决定。一笔占池子单边深度 10% 的市价大单，就会把成交均价推高超过 10%、把池内边际价推偏逾 21%——多出来的价差不会消失，而是在同一区块内变成套利机器人与区块构建者的「确定性奖金」。</p>
+      </div>
+
+      <section class="card">
+        <h2>30 秒结论</h2>
+        <div class="callout">
+          <ul>
+            <li><strong>滑点呈凸性放大</strong>：在 Uniswap V2 恒定乘积池（<code>x·y = k</code>）中，用 <code>Δy</code> 计价资产买入基础资产时，成交均价相对初始价的恶化率严格等于 <code>f/(1-f) + Δy/y</code>；单笔吃掉单边储备 <code>y</code> 的比例越高，交易者付出的超额成本越陡峭。</li>
+            <li><strong>价格回归靠套利者「接棒」</strong>：AMM 不会主动同步币安或 Coinbase 的外部行情。大单砸偏池价后，只要偏差超过 <code>DEX 费率 + CEX 费率</code> 构成的无套利死区，DEX-CEX 套利者（或尾随 MEV 机器人）就会反向交易，把池价拉回外部锚定价并拿走交易者留下的价差。</li>
+            <li><strong>看似丰厚的毛套利高度内卷</strong>：以太坊主网 PBS（提议者-构建者分离）架构下，纯链上可见的尾随套利利润通常有 80%–95% 会通过 Gas/Tip 竞价转移给区块构建者与验证者；对普通交易者而言，防损核心是设紧滑点上限、走私密通道或合理拆单（TWAP）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>1. 核心原理与精确公式：从大单滑点到最优反向套利</h2>
+        <p>设一个 Uniswap V2 恒定乘积流动性池持有基础资产（如 ETH）储备 <code>x</code>、计价资产（如 USDC）储备 <code>y</code>，乘积不变量 <code>k = x · y</code>，初始边际现货价 <code>P₀ = y / x</code>，单边手续费率 <code>f</code>（Uniswap V2 标准为 <code>0.3%</code>，即有效留存系数 <code>γ = 1 - f = 0.997</code>）。</p>
+
+        <h3>① 交易者大单买入的精确成交与滑点</h3>
+        <p>根据 <code>UniswapV2Library.sol</code> 中的 <code>getAmountOut</code> 整数实现，手续费先从输入金额 <code>Δy</code> 中扣除，剩余 <code>γ·Δy</code> 参与恒定乘积约束 <code>(x - Δx)(y + γ·Δy) = x·y</code>，解得实际到手数量 <code>Δx</code> 与成交均价 <code>P_exec</code>：</p>
+        <div class="formula-box">
+          Δx = (γ · Δy · x) / (y + γ · Δy)<br />
+          P_exec = Δy / Δx = (P₀ / γ) · (1 + γ · Δy / y)<br />
+          成交均价恶化率（总滑点）= (P_exec - P₀) / P₀ = f / (1 - f) + Δy / y<br />
+          成交后池内储备：x₁ = x - Δx，y₁ = y + Δy（0.3% 手续费留在池内，k₁ &gt; k₀）<br />
+          成交后池内新边际价：P₁ = y₁ / x₁ = P₀ · (1 + Δy / y) · (1 + γ · Δy / y)
+        </div>
+        <p>注意区分两个常被混淆的口径：<strong>价格恶化率</strong> <code>(P_exec - P₀)/P₀</code> 随 <code>Δy/y</code> 线性增长；而<strong>成交后边际价偏离</strong> <code>(P₁ - P₀)/P₀</code> 近似按 <code>(1 + Δy/y)² - 1</code> 平方放大——这就是为什么大单刚刚打穿 10% 单边深度，池面报价就已偏离外部市场超过 21%。</p>
+
+        <h3>② DEX-CEX 最优反向套利闭式解与无套利死区</h3>
+        <p>大单成交后，池内报价 <code>P₁</code> 高于外部中心化交易所（CEX）锚定价 <code>P_cex</code>。套利者向池子反向卖出 <code>Δx_a</code> 个基础资产换出 <code>Δy_a</code> 计价资产，同时在 CEX 以含费有效成本 <code>P_eff = P_cex · (1 + c_cex)</code> 买回等量基础资产（库存中性）。最大化毛利润 <code>Π(Δx_a) = Δy_a - P_eff · Δx_a</code> 求导置零，得到唯一闭式最优解：</p>
+        <div class="formula-box">
+          无套利阈值：仅当 P₁ &gt; P_eff / γ = P_cex · (1 + c_cex) / (1 - f) 时存在正毛利<br />
+          最优反向卖出量：Δx_a* = (x₁ / γ) · ( √(γ · P₁ / P_eff) - 1 )<br />
+          最大理论毛利润：Π* = ( √y₁ - √(P_eff · x₁ / γ) )² = y₁ · ( 1 - √(P_eff / (γ · P₁)) )²<br />
+          Searchers 净利：Net = (Π* - Gas) · (1 - β)　（β 为区块竞价/Builder 抽成比例）
+        </div>
+        <ul>
+          <li><strong>无套利死区（No-Arbitrage Band）</strong>：当 <code>f = 0.30%</code> 且 <code>c_cex = 0.05%</code> 时，池价偏离外部价格必须超过 <code>≈ 0.351%</code>，套利毛利才刚转正；在此区间内池价会暂时「粘滞」偏离外部市场。</li>
+          <li><strong>与 LVR（再平衡损失）的联系</strong>：Milionis、Moallemi、Roughgarden 与 Zhang 提出的 LVR 框架证明，外部价格每波动一次，套利者都会用上述公式把过时的 AMM 报价打回 CEX 价格；当这部分套利收益由外部行情变化而非噪声大单驱动时，买单的实际上是被动做市商（LP）。</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>2. 交互模拟器 ①：x*y=k 大单滑点与 DEX-CEX 反向套利推演</h2>
+        <p>拖动池子锁仓深度、大单金额与费率参数，实时观察恒定乘积双曲线上 <strong>A（初始均衡）→ B（大单砸穿）→ C（反向套利拉回）</strong> 的完整状态迁移与利润分配。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>池子总锁仓 TVL（2y，对称 50/50）</span>
+              <span class="control-val" id="valTvl">$6,000,000</span>
+            </div>
+            <input type="range" id="inTvl" min="200000" max="30000000" step="200000" value="6000000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>外部 CEX 锚定基准价 P₀</span>
+              <span class="control-val" id="valP0">$3,000</span>
+            </div>
+            <input type="range" id="inP0" min="500" max="10000" step="100" value="3000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>大单市价买入金额 Δy（USDC）</span>
+              <span class="control-val" id="valDy">$300,000</span>
+            </div>
+            <input type="range" id="inDy" min="10000" max="2000000" step="10000" value="300000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>AMM 手续费档位 f</span>
+              <span class="control-val" id="valFee">0.30%</span>
+            </div>
+            <select id="inFee">
+              <option value="0.0005">0.05%（稳定/主流低费率池）</option>
+              <option value="0.003" selected>0.30%（Uniswap V2 标准）</option>
+              <option value="0.01">1.00%（长尾高波动池）</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>CEX 对冲吃单费率 c_cex</span>
+              <span class="control-val" id="valCexFee">5 bps (0.05%)</span>
+            </div>
+            <input type="range" id="inCexFee" min="0" max="20" step="1" value="5" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>链上单笔 Gas 成本</span>
+              <span class="control-val" id="valGas">$8</span>
+            </div>
+            <input type="range" id="inGas" min="1" max="100" step="1" value="8" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>MEV 竞价 Builder 抽成比例 β</span>
+              <span class="control-val" id="valTip">85%</span>
+            </div>
+            <input type="range" id="inTip" min="0" max="95" step="5" value="85" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">大单成交均价 P_exec</div>
+            <div class="kpi-num num-warn" id="kpiPexec">$3,309.03</div>
+            <div class="kpi-sub" id="kpiSlip">总滑点 +10.30%（占单边深度 10.0%）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">砸穿后池内边际价 P₁</div>
+            <div class="kpi-num num-neg" id="kpiP1">$3,629.01</div>
+            <div class="kpi-sub" id="kpiPrem">相对 CEX 溢价 +20.97%</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">最优反向套利规模 Δx_a*</div>
+            <div class="kpi-num" id="kpiArbSize">89.49 ETH</div>
+            <div class="kpi-sub" id="kpiArbUsd">约 $268,470 名义对冲</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">套利总毛利润 Π*（扣双边费）</div>
+            <div class="kpi-num num-pos" id="kpiGross">$26,251</div>
+            <div class="kpi-sub" id="kpiP2">回扫后池价 P₂ ≈ $3,010</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Searcher 净利 vs Builder 抽成</div>
+            <div class="kpi-num num-pos" id="kpiNet">$3,936</div>
+            <div class="kpi-sub" id="kpiTipUsd">Builder 拿走 $22,307</div>
+          </div>
+        </div>
+
+        <div id="arbBanner" class="callout"></div>
+
+        <div class="canvas-wrap">
+          <canvas id="curveCanvas" width="880" height="300"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. 交互模拟器 ②：TWAP 拆单防滑点 vs Gas 成本权衡</h2>
+        <p>如果大单交易者不一次砸穿池子，而是把上方模拟器设定的 <code>Δy</code> 均分成 <code>M</code> 笔执行（假设外部 CEX 深度充足且基准价 <code>P₀</code> 不发生趋势漂移，每笔间隔足够套利盘将池价拉回 <code>P₀</code>），滑点与 Gas 的最优折中点在哪里？</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>拆单笔数 M（TWAP 分片数）</span>
+              <span class="control-val" id="valSplits">10 笔</span>
+            </div>
+            <input type="range" id="inSplits" min="1" max="40" step="1" value="10" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>用户单笔交互 Gas 费</span>
+              <span class="control-val" id="valUserGas">$6</span>
+            </div>
+            <input type="range" id="inUserGas" min="1" max="80" step="1" value="6" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">单笔直撮总损耗（含费+滑点+Gas）</div>
+            <div class="kpi-num num-neg" id="kpiSingleLoss">$28,023</div>
+            <div class="kpi-sub" id="kpiSinglePct">占订单额 9.34%</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">拆为 M 笔总损耗（含 M 次 Gas）</div>
+            <div class="kpi-num num-pos" id="kpiSplitLoss">$3,913</div>
+            <div class="kpi-sub" id="kpiSplitPct">每笔 $30,000，占订单额 1.30%</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">拆单净节省成本</div>
+            <div class="kpi-num num-pos" id="kpiSaved">+$24,110</div>
+            <div class="kpi-sub" id="kpiOptM">当前模型理论最优分片 ≈ 20 笔</div>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="impactCanvas" width="880" height="250"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. 真实案例：当浅池大单遇上无保护滑点</h2>
+        <p>恒定乘积公式的极端威力在真实链上历史上反复上演，核心教训高度一致——<strong>池子单边深度远小于订单规模，且未设置严格的 <code>amountOutMinimum</code></strong>：</p>
+        <ol>
+          <li><strong>2022 年 9 月 cUSDC 浅池滑点事故（<code>0xbaDc0dE</code> 套利案例）</strong>：一名交易者将价值约 <strong>185 万美元</strong>的 Compound 生息代币 <code>cUSDC</code> 直接送入一个深度极浅的 Uniswap V2 交易对换取 USDC。受 <code>x·y = k</code> 双曲线极端压缩影响，用户最终仅收到约 <strong>500 美元</strong>；MEV 套利机器人 <code>0xbaDc0dE</code> 在同块内瞬间完成反向套利，单笔净赚约 <strong>800 ETH（当时约 102 万美元）</strong>（注：该机器人合约因回调校验漏洞，约一小时后反被外部攻击者转走利润）。</li>
+          <li><strong>2023 年 3 月 11 日 USDC 脱锚恐慌中的路由灾难</strong>：在硅谷银行事件引发稳定币剧烈波动期间，一名用户试图紧急将约 <strong>200 万美元</strong>的稳定币池份额（3CRV 等资产）通过聚合器路径兑换成 USDT，但异常路由将其切入了一个几乎枯竭的旧版 Uniswap V2 浅池（池内仅余极微量流动性），叠加极宽的滑点容忍度，最终几乎血本无归，差价被 MEV 机器人瞬间收割。</li>
+          <li><strong>常态化的亿级 DEX-CEX 套利提取</strong>：据以太坊 MEV 学术统计与 Flashbots 研究，跨多年周期的链上 DEX 套利累计提取规模已达数亿美元级别；即便没有乌龙指，日常大额换币留下的价格偏差也几乎都在 12 秒（1 个出块间隔）内被尾随机器人清扫完毕。</li>
+        </ol>
+        <div class="callout callout-warn">
+          <strong>事实与口径边界</strong>：以上历史事件金额与路径均来自 The Defiant、链上安全监测及公开学术/行业报道的量级记录；本页模拟器默认采用 Uniswap V2 均布流动性模型，且拆单模拟器假设外部 CEX 深度足够吸收对冲流、基准价 <code>P₀</code> 在拆单期内无单边趋势漂移，实盘中需额外计入时间漂移风险。
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>5. 实战暗雷清单：交易者与套利者各自踩什么坑？</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>角色 / 场景</th>
+                <th>暗雷机制</th>
+                <th>最低限度防线</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>大单交易者：公共内存池裸发</strong></td>
+                <td>大单先暴露在公开 Mempool 中，MEV 机器人不仅能尾随回扫，还会先抢跑买高再夹心卖出（三明治攻击），把你的成交价精准压到 <code>amountOutMinimum</code> 底线。</td>
+                <td>显式收紧滑点上限（如主流币 ≤ 0.3%–0.5%），并通过 Flashbots Protect、MEV-Share 或 CoW Swap 等意图路由隔离公开内存池。</td>
+              </tr>
+              <tr>
+                <td><strong>DEX-CEX 套利者：非原子腿风险</strong></td>
+                <td>链上成交与 CEX 下单无法打包进同一个原子交易；若链上交易卡块失败或晚一个区块成交，而 CEX 对冲腿已成交，将瞬间暴露单边方向性敞口。</td>
+                <td>采用模拟盘与盘口延迟监控，先确认链上成交回执再按需对冲，或在两腿各自保留库存与滑点缓冲，严禁按零延迟满仓计算收益。</td>
+              </tr>
+              <tr>
+                <td><strong>尾随套利者：Builder 竞价内卷</strong></td>
+                <td>全网数十个 Searcher 同时算出同一个最优解 <code>Δx_a*</code>，最终谁把更高比例的毛利（常见 80%–95%）塞给区块构建者谁才能抢到紧跟大单的槽位。</td>
+                <td>评估套利机会必须扣除 Builder Tip 与失败 Gas；单纯靠公开池子拼纯链上公式已极难获得超额净利，优势来自更低的 CEX 费率与更优的库存资金效率。</td>
+              </tr>
+              <tr>
+                <td><strong>小币种浅池：外部 CEX 同样无深度</strong></td>
+                <td>长尾币在 DEX 被砸偏 15% 时，其 CEX 盘口往往同样薄弱或已暂停充提，套利者根本无法按屏幕中间价 <code>P_cex</code> 无滑点对冲。</td>
+                <td>用真实 CEX 订单簿累计深度（而非买一/卖一中间价）重新计算 <code>P_eff</code>，并检查充提币通道是否正常。</td>
+              </tr>
+              <tr>
+                <td><strong>流动性结构误判：V2 vs V3</strong></td>
+                <td>Uniswap V3 的集中流动性在区间内滑点远低于同 TVL 的 V2，但一旦价格打穿流动性区间边缘，滑点会瞬间跳崖式飙升。</td>
+                <td>测算大单前先看具体路由池的协议版本与 Tick 深度分布，切勿用总 TVL 直接套用 V2 滑点公式估算 V3 极端大单。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>6. 核验来源与研究声明</h2>
+        <ul>
+          <li>Uniswap V2 Core Whitepaper &amp; <code>UniswapV2Library.sol</code>（<code>getAmountOut</code> 整数实现：<code>(Δx·997·y) / (x·1000 + Δx·997)</code>）。</li>
+          <li>Jason Milionis, Ciamac C. Moallemi, Tim Roughgarden, Anthony Lee Zhang：<em>Automated Market Making and Loss-Versus-Rebalancing (LVR)</em>。</li>
+          <li>历史公开事件记录：2022 年 9 月 Compound cUSDC Uniswap V2 滑点与 <code>0xbaDc0dE</code> 套利案例（The Defiant 等）；2023 年 3 月 11 日稳定币脱锚期间聚合器浅池滑点事故公开链上复盘。</li>
+          <li>研究与模型声明：本页全部计算均在浏览器本地完成，不含任何实盘交易接口、私钥或外部资金操作；模拟器忽略以太坊整数截断误差、多跳路由与 CEX 盘口深度滑点，仅用于链上微结构教学与量级估算，不构成任何投资建议。</li>
+        </ul>
+      </section>
+    </article>
+
+    <footer class="footer">
+      <a href="../index.html">← 返回 Crypto Microstructure Daily 首页</a>
+      <span>DAY 002 · 每日 09:00 (Asia/Shanghai) 自动投产</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const el = id => document.getElementById(id);
+
+      const controls = ['inTvl', 'inP0', 'inDy', 'inFee', 'inCexFee', 'inGas', 'inTip', 'inSplits', 'inUserGas'];
+      const curveCanvas = el('curveCanvas');
+      const curveCtx = curveCanvas.getContext('2d');
+      const impactCanvas = el('impactCanvas');
+      const impactCtx = impactCanvas.getContext('2d');
+
+      function fmtUsd(v, digits = 0) {
+        const sign = v < 0 ? '-' : '';
+        return sign + '$' + Math.abs(v).toLocaleString('en-US', {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits
+        });
+      }
+
+      // Compute single-shot buy + optimal reverse arb
+      function simulateTrade(tvl, p0, dy, fee, cexFeeBps, gas, tipPct) {
+        const gamma = 1 - fee;
+        const y0 = tvl / 2;
+        const x0 = y0 / p0;
+        const k0 = x0 * y0;
+
+        // Large buyer swaps dy USDC -> dx ETH
+        const dx = (gamma * dy * x0) / (y0 + gamma * dy);
+        const pExec = dy / dx;
+        const slipPct = ((pExec - p0) / p0) * 100;
+        const idealDx = dy / p0;
+        const traderValueLoss = (idealDx - dx) * p0;
+
+        // Post-trade state (fee stays in pool)
+        const x1 = x0 - dx;
+        const y1 = y0 + dy;
+        const p1 = y1 / x1;
+        const premPct = ((p1 - p0) / p0) * 100;
+
+        // Optimal reverse arb: sell dx_a ETH into pool, buy back on CEX at pEff
+        const cexFee = cexFeeBps / 10000;
+        const pEff = p0 * (1 + cexFee);
+        const thresholdPrice = pEff / gamma;
+
+        let dxArb = 0;
+        let dyArb = 0;
+        let grossProfit = 0;
+        let x2 = x1;
+        let y2 = y1;
+        let p2 = p1;
+
+        if (gamma * p1 > pEff) {
+          dxArb = (x1 / gamma) * (Math.sqrt((gamma * p1) / pEff) - 1);
+          dyArb = (gamma * dxArb * y1) / (x1 + gamma * dxArb);
+          grossProfit = dyArb - pEff * dxArb;
+          x2 = x1 + dxArb;
+          y2 = y1 - dyArb;
+          p2 = y2 / x2;
+        }
+
+        const preTipNet = grossProfit - gas;
+        const builderTip = preTipNet > 0 ? preTipNet * (tipPct / 100) : 0;
+        const searcherNet = preTipNet > 0 ? preTipNet - builderTip : preTipNet;
+
+        return {
+          x0, y0, k0, p0,
+          dx, pExec, slipPct, traderValueLoss,
+          x1, y1, p1, premPct,
+          pEff, thresholdPrice,
+          dxArb, dyArb, grossProfit,
+          x2, y2, p2,
+          preTipNet, builderTip, searcherNet,
+          ratio: dy / y0
+        };
+      }
+
+      function drawHyperbola(sim) {
+        const w = curveCanvas.width;
+        const h = curveCanvas.height;
+        const pad = { l: 74, r: 28, t: 28, b: 42 };
+        const plotW = w - pad.l - pad.r;
+        const plotH = h - pad.t - pad.b;
+
+        curveCtx.clearRect(0, 0, w, h);
+
+        // Dynamic viewport guaranteeing A, B, C are always visible
+        const xMin = Math.max(Math.min(sim.x1, sim.x0) * 0.72, 1e-6);
+        const xMax = Math.max(sim.x0, sim.x2) * 1.28;
+        const yMin = Math.max(0, Math.min(sim.y0, sim.y2) * 0.70);
+        const yMax = Math.max(sim.y1 * 1.18, sim.y0 * 1.25);
+
+        const xOf = x => pad.l + ((x - xMin) / (xMax - xMin)) * plotW;
+        const yOf = y => pad.t + (1 - (y - yMin) / (yMax - yMin)) * plotH;
+
+        // Grid
+        curveCtx.strokeStyle = '#1f2b42';
+        curveCtx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const yv = yMin + (i / 4) * (yMax - yMin);
+          const py = yOf(yv);
+          curveCtx.beginPath(); curveCtx.moveTo(pad.l, py); curveCtx.lineTo(w - pad.r, py); curveCtx.stroke();
+          curveCtx.fillStyle = '#7e91af';
+          curveCtx.font = '11px monospace';
+          curveCtx.textAlign = 'right';
+          const yLbl = yv >= 1e6 ? '$' + (yv / 1e6).toFixed(2) + 'M' : '$' + (yv / 1e3).toFixed(0) + 'K';
+          curveCtx.fillText(yLbl, pad.l - 8, py + 4);
+        }
+        for (let i = 0; i <= 4; i++) {
+          const xv = xMin + (i / 4) * (xMax - xMin);
+          const px = xOf(xv);
+          curveCtx.beginPath(); curveCtx.moveTo(px, pad.t); curveCtx.lineTo(px, h - pad.b); curveCtx.stroke();
+          curveCtx.fillStyle = '#7e91af';
+          curveCtx.font = '11px monospace';
+          curveCtx.textAlign = 'center';
+          curveCtx.fillText((xv >= 10 ? xv.toFixed(0) : xv.toFixed(1)) + ' ETH', px, h - 14);
+        }
+
+        // Axis captions
+        curveCtx.fillStyle = '#93a4be';
+        curveCtx.font = '11px sans-serif';
+        curveCtx.textAlign = 'left';
+        curveCtx.fillText('池内计价储备 y (USDC)', pad.l + 4, pad.t - 10);
+        curveCtx.textAlign = 'right';
+        curveCtx.fillText('池内基础储备 x (ETH)', w - pad.r, h - 26);
+
+        // Draw hyperbola y = k0 / x
+        curveCtx.save();
+        curveCtx.beginPath();
+        curveCtx.rect(pad.l, pad.t, plotW, plotH);
+        curveCtx.clip();
+
+        curveCtx.strokeStyle = '#38bdf8';
+        curveCtx.lineWidth = 2.4;
+        curveCtx.beginPath();
+        let started = false;
+        for (let i = 0; i <= 200; i++) {
+          const xv = xMin + (i / 200) * (xMax - xMin);
+          const yv = sim.k0 / xv;
+          const px = xOf(xv), py = yOf(yv);
+          if (!started) { curveCtx.moveTo(px, py); started = true; }
+          else curveCtx.lineTo(px, py);
+        }
+        curveCtx.stroke();
+
+        // Draw arrow A -> B (whale buy)
+        const ax = xOf(sim.x0), ay = yOf(sim.y0);
+        const bx = xOf(sim.x1), by = yOf(sim.y1);
+        const cx = xOf(sim.x2), cy = yOf(sim.y2);
+
+        curveCtx.strokeStyle = 'rgba(251, 113, 133, 0.8)';
+        curveCtx.setLineDash([5, 4]);
+        curveCtx.lineWidth = 2;
+        curveCtx.beginPath(); curveCtx.moveTo(ax, ay); curveCtx.lineTo(bx, by); curveCtx.stroke();
+
+        if (sim.dxArb > 0) {
+          curveCtx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+          curveCtx.setLineDash([]);
+          curveCtx.lineWidth = 2;
+          curveCtx.beginPath(); curveCtx.moveTo(bx, by); curveCtx.lineTo(cx, cy); curveCtx.stroke();
+        }
+        curveCtx.setLineDash([]);
+
+        function drawPoint(px, py, color, label, dyOff) {
+          curveCtx.fillStyle = color;
+          curveCtx.beginPath(); curveCtx.arc(px, py, 6, 0, Math.PI * 2); curveCtx.fill();
+          curveCtx.strokeStyle = '#0b0f17';
+          curveCtx.lineWidth = 2;
+          curveCtx.stroke();
+          const placeLeft = px > pad.l + plotW * 0.64;
+          curveCtx.fillStyle = color;
+          curveCtx.font = 'bold 12px sans-serif';
+          curveCtx.textAlign = placeLeft ? 'right' : 'left';
+          curveCtx.fillText(label, px + (placeLeft ? -10 : 10), py + dyOff);
+        }
+
+        drawPoint(ax, ay, '#38bdf8', `A 初始 (P₀=${fmtUsd(sim.p0)})`, 18);
+        drawPoint(bx, by, '#fb7185', `B 大单砸穿 (P₁=${fmtUsd(sim.p1)})`, -10);
+        if (sim.dxArb > 0) {
+          drawPoint(cx, cy, '#34d399', `C 套利拉回 (P₂=${fmtUsd(sim.p2)})`, -12);
+        }
+        curveCtx.restore();
+
+        // Legend
+        curveCtx.fillStyle = '#93a4be';
+        curveCtx.font = '11px sans-serif';
+        curveCtx.textAlign = 'right';
+        curveCtx.fillText('红虚线：大单沿曲线推高池价  ｜  绿实线：套利者反向回扫', w - pad.r, pad.t - 10);
+      }
+
+      function drawImpactChart(tvl, p0, fee, cexFeeBps, gas, tipPct, curRatio) {
+        const w = impactCanvas.width;
+        const h = impactCanvas.height;
+        const pad = { l: 74, r: 28, t: 28, b: 38 };
+        const plotW = w - pad.l - pad.r;
+        const plotH = h - pad.t - pad.b;
+
+        impactCtx.clearRect(0, 0, w, h);
+
+        const y0 = tvl / 2;
+        const maxRatio = Math.max(0.40, Math.min(1.0, curRatio * 1.25));
+        const pts = [];
+        let maxLoss = 100;
+        for (let i = 1; i <= 80; i++) {
+          const r = (i / 80) * maxRatio;
+          const s = simulateTrade(tvl, p0, y0 * r, fee, cexFeeBps, gas, tipPct);
+          pts.push({ r, loss: s.traderValueLoss, arb: s.grossProfit });
+          if (s.traderValueLoss > maxLoss) maxLoss = s.traderValueLoss;
+        }
+        maxLoss *= 1.1;
+
+        const xOf = r => pad.l + (r / maxRatio) * plotW;
+        const yOf = v => pad.t + (1 - v / maxLoss) * plotH;
+
+        // Grid
+        impactCtx.strokeStyle = '#1f2b42';
+        impactCtx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const v = (i / 4) * maxLoss;
+          const py = yOf(v);
+          impactCtx.beginPath(); impactCtx.moveTo(pad.l, py); impactCtx.lineTo(w - pad.r, py); impactCtx.stroke();
+          impactCtx.fillStyle = '#7e91af';
+          impactCtx.font = '11px monospace';
+          impactCtx.textAlign = 'right';
+          impactCtx.fillText(fmtUsd(v), pad.l - 8, py + 4);
+        }
+        for (let i = 0; i <= 4; i++) {
+          const r = (i / 4) * maxRatio;
+          const px = xOf(r);
+          impactCtx.beginPath(); impactCtx.moveTo(px, pad.t); impactCtx.lineTo(px, h - pad.b); impactCtx.stroke();
+          impactCtx.fillStyle = '#7e91af';
+          impactCtx.font = '11px monospace';
+          impactCtx.textAlign = 'center';
+          impactCtx.fillText((r * 100).toFixed(0) + '%', px, h - 12);
+        }
+
+        // Trader total loss curve (red)
+        impactCtx.strokeStyle = '#fb7185';
+        impactCtx.lineWidth = 2.4;
+        impactCtx.beginPath();
+        pts.forEach((pt, idx) => {
+          const px = xOf(pt.r), py = yOf(pt.loss);
+          if (idx === 0) impactCtx.moveTo(px, py); else impactCtx.lineTo(px, py);
+        });
+        impactCtx.stroke();
+
+        // Arbitrageur gross profit curve (green)
+        impactCtx.strokeStyle = '#34d399';
+        impactCtx.lineWidth = 2.4;
+        impactCtx.beginPath();
+        pts.forEach((pt, idx) => {
+          const px = xOf(pt.r), py = yOf(pt.arb);
+          if (idx === 0) impactCtx.moveTo(px, py); else impactCtx.lineTo(px, py);
+        });
+        impactCtx.stroke();
+
+        // Current order ratio vertical marker
+        if (curRatio <= maxRatio) {
+          const cx = xOf(curRatio);
+          impactCtx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+          impactCtx.setLineDash([4, 4]);
+          impactCtx.beginPath(); impactCtx.moveTo(cx, pad.t); impactCtx.lineTo(cx, h - pad.b); impactCtx.stroke();
+          impactCtx.setLineDash([]);
+          impactCtx.fillStyle = '#fbbf24';
+          impactCtx.font = 'bold 11px sans-serif';
+          impactCtx.textAlign = curRatio > maxRatio * 0.75 ? 'right' : 'left';
+          impactCtx.fillText(`当前大单占比 ${(curRatio * 100).toFixed(1)}%`, cx + (curRatio > maxRatio * 0.75 ? -6 : 6), pad.t + 16);
+        }
+
+        // Legend
+        impactCtx.fillStyle = '#93a4be';
+        impactCtx.font = '11px sans-serif';
+        impactCtx.textAlign = 'left';
+        impactCtx.fillText('横轴：Δy / y（订单占单边储备比例）  ｜  红线：交易者总损耗  ｜  绿线：套利者可抽走毛利润 Π*', pad.l + 4, pad.t - 10);
+      }
+
+      function updateAll() {
+        const tvl = parseFloat(el('inTvl').value);
+        const p0 = parseFloat(el('inP0').value);
+        const dy = parseFloat(el('inDy').value);
+        const fee = parseFloat(el('inFee').value);
+        const cexFeeBps = parseFloat(el('inCexFee').value);
+        const gas = parseFloat(el('inGas').value);
+        const tipPct = parseFloat(el('inTip').value);
+        const splits = parseInt(el('inSplits').value, 10);
+        const userGas = parseFloat(el('inUserGas').value);
+
+        // Update labels
+        el('valTvl').textContent = fmtUsd(tvl);
+        el('valP0').textContent = fmtUsd(p0);
+        el('valDy').textContent = fmtUsd(dy);
+        el('valFee').textContent = (fee * 100).toFixed(2) + '%';
+        el('valCexFee').textContent = `${cexFeeBps} bps (${(cexFeeBps / 100).toFixed(2)}%)`;
+        el('valGas').textContent = fmtUsd(gas);
+        el('valTip').textContent = `${tipPct}%`;
+        el('valSplits').textContent = `${splits} 笔`;
+        el('valUserGas').textContent = fmtUsd(userGas);
+
+        const sim = simulateTrade(tvl, p0, dy, fee, cexFeeBps, gas, tipPct);
+
+        // KPIs Simulator 1
+        el('kpiPexec').textContent = fmtUsd(sim.pExec, 2);
+        el('kpiPexec').className = 'kpi-num ' + (sim.slipPct > 5 ? 'num-neg' : (sim.slipPct > 1 ? 'num-warn' : ''));
+        el('kpiSlip').textContent = `总滑点 +${sim.slipPct.toFixed(2)}%（占单边深度 ${(sim.ratio * 100).toFixed(1)}%）`;
+
+        el('kpiP1').textContent = fmtUsd(sim.p1, 2);
+        el('kpiPrem').textContent = `相对 CEX 溢价 +${sim.premPct.toFixed(2)}%`;
+
+        el('kpiArbSize').textContent = sim.dxArb > 0 ? `${sim.dxArb.toFixed(2)} ETH` : '0 ETH';
+        el('kpiArbUsd').textContent = sim.dxArb > 0 ? `约 ${fmtUsd(sim.dxArb * p0)} 名义对冲` : '未突破无套利死区';
+
+        el('kpiGross').textContent = fmtUsd(sim.grossProfit, 0);
+        el('kpiGross').className = 'kpi-num ' + (sim.grossProfit > 0 ? 'num-pos' : '');
+        el('kpiP2').textContent = sim.dxArb > 0 ? `回扫后池价 P₂ ≈ ${fmtUsd(sim.p2, 2)}` : `触发线：>${fmtUsd(sim.thresholdPrice, 2)}`;
+
+        el('kpiNet').textContent = (sim.searcherNet >= 0 ? '+' : '') + fmtUsd(sim.searcherNet, 0);
+        el('kpiNet').className = 'kpi-num ' + (sim.searcherNet > 0 ? 'num-pos' : 'num-neg');
+        el('kpiTipUsd').textContent = sim.preTipNet > 0
+          ? `Builder 竞价拿走 ${fmtUsd(sim.builderTip, 0)}（Gas ${fmtUsd(gas)}）`
+          : '利润不足以覆盖 Gas 与双边费';
+
+        const banner = el('arbBanner');
+        const deadbandPct = ((sim.thresholdPrice / p0) - 1) * 100;
+        if (sim.dxArb <= 0) {
+          banner.className = 'callout';
+          banner.innerHTML = `<strong>落入无套利死区：</strong>大单仅把池价推高至 <strong>+${sim.premPct.toFixed(2)}%</strong>，低于当前双边费率阈值 <strong>+${deadbandPct.toFixed(2)}%</strong>，套利机器人不会出手，池价将停留在小幅偏离状态。`;
+        } else if (sim.preTipNet <= 0) {
+          banner.className = 'callout callout-warn';
+          banner.innerHTML = `<strong>毛利不足覆盖 Gas：</strong>虽然池价已突破无套利死区，产生毛套利空间 <strong>${fmtUsd(sim.grossProfit, 2)}</strong>，但仍低于链上 Gas 成本 <strong>${fmtUsd(gas)}</strong>，理性的套利者会等待更多噪声单累计后再出手。`;
+        } else {
+          const captureRatio = sim.traderValueLoss > 0 ? (sim.grossProfit / sim.traderValueLoss) * 100 : 0;
+          banner.className = sim.slipPct > 5 ? 'callout callout-danger' : 'callout callout-warn';
+          banner.innerHTML = `<strong>套利窗口触发：</strong>大单交易者因费率与曲线滑点合计损耗约 <strong>${fmtUsd(sim.traderValueLoss, 0)}</strong>，其中高达 <strong>${captureRatio.toFixed(1)}%</strong>（${fmtUsd(sim.grossProfit, 0)}）直接转化为套利池奖金；在 ${tipPct}% Builder 抽成下，区块构建者拿走 <strong>${fmtUsd(sim.builderTip, 0)}</strong>，Searcher 实得净利 <strong>+${fmtUsd(sim.searcherNet, 0)}</strong>。`;
+        }
+
+        drawHyperbola(sim);
+
+        // Simulator 2: TWAP splitting vs Gas
+        const singleLoss = sim.traderValueLoss + userGas;
+        function calcSplitTotalLoss(m) {
+          const chunk = dy / m;
+          const chunkSim = simulateTrade(tvl, p0, chunk, fee, cexFeeBps, gas, tipPct);
+          return m * chunkSim.traderValueLoss + m * userGas;
+        }
+        const splitLoss = calcSplitTotalLoss(splits);
+        const saved = singleLoss - splitLoss;
+
+        // Find theoretical optimal M in 1..60 under this static-P0 model
+        let bestM = 1;
+        let bestLoss = singleLoss;
+        for (let m = 2; m <= 60; m++) {
+          const l = calcSplitTotalLoss(m);
+          if (l < bestLoss) { bestLoss = l; bestM = m; }
+        }
+
+        el('kpiSingleLoss').textContent = fmtUsd(singleLoss, 0);
+        el('kpiSinglePct').textContent = `占订单额 ${(singleLoss / dy * 100).toFixed(2)}%（含 1 次 Gas）`;
+        el('kpiSplitLoss').textContent = fmtUsd(splitLoss, 0);
+        el('kpiSplitLoss').className = 'kpi-num ' + (splitLoss <= singleLoss ? 'num-pos' : 'num-neg');
+        el('kpiSplitPct').textContent = `每笔 ${fmtUsd(dy / splits, 0)}，占订单额 ${(splitLoss / dy * 100).toFixed(2)}%`;
+
+        el('kpiSaved').textContent = (saved >= 0 ? '+' : '') + fmtUsd(saved, 0);
+        el('kpiSaved').className = 'kpi-num ' + (saved >= 0 ? 'num-pos' : 'num-neg');
+        el('kpiOptM').textContent = bestM === 1
+          ? '当前金额较小：无需拆单（单笔最优）'
+          : `静态基准价模型下理论最优分片 ≈ ${bestM} 笔`;
+
+        drawImpactChart(tvl, p0, fee, cexFeeBps, gas, tipPct, sim.ratio);
+      }
+
+      controls.forEach(id => {
+        const node = el(id);
+        node.addEventListener(node.tagName === 'SELECT' ? 'change' : 'input', updateAll);
+      });
+      updateAll();
+    })();
+  </script>
+</body>
+</html>
