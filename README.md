@@ -1,7 +1,7 @@
-# Crypto Microstructure Daily · 每日加密小知识
+# Crypto Core Daily · 每日加密底层原理
 
-每天北京时间 09:00 自动学习、查证并投产 1 篇**加密套利与链上微结构**实证小知识，附带浏览器内可直接操作的交互式参数模拟器。
+每天北京时间 09:00 自动学习、查证、经 Codex Astra High 独立复核并部署 1 篇**加密货币底层原理**交互式实验报告。
 
 - 在线阅读：[https://xieanbin343-arch.github.io/crypto-daily/](https://xieanbin343-arch.github.io/crypto-daily/)
-- 内容覆盖：永续资金费率、DEX/AMM 滑点与无常损失、DeFi 借贷与清算、跨链桥路由、MEV 与区块空间、交易所微结构与链上安全攻防。
-- 声明：本站仅用于加密货币机制学习与公开数据研究，所有模拟器均为教学估算，不构成任何投资建议，不连接实盘账户或钱包私钥。
+- 内容覆盖（DAY 003 起）：密码学基础（SHA-256、secp256k1/ECDSA、Schnorr、HD 钱包）、数据结构与状态树（Merkle Tree、MPT、UTXO/Account）、共识协议（PoW、PBFT/3f+1、Casper FFG PoS）、虚拟机与存储（EVM 字节码、Storage Slot、ERC-4337/EIP-7702）、零知识证明与扩容（zk-SNARK/R1CS、KZG/EIP-4844、Rollup 证明机制）。
+- 声明：本站自 **DAY 003 起**全面专注密码学与区块链协议底层原理学习与浏览器交互实验，不再新增交易策略或套利主题；早期 **DAY 001–002** 两篇市场微结构研究作为历史归档保留原链接。所有内容不含实盘接口或投资建议，严禁包含任何真实主网私钥或助记词。
