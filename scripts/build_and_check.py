@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
@@ -45,47 +46,61 @@ ALLOWED_GIT_MODES = {"100644", "100755"}
 POST_FILENAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.html$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# Explicit archive exception bound to both ID and original slug (prevents ID hijacking)
-ARCHIVE_EXCEPTIONS = {
+# Pre-review legacy posts published before Codex Astra High review gate existed (used for review-evidence checks)
+PRE_REVIEW_LEGACY_ENTRIES = {
     (1, "2026-12-19-funding-rate-arbitrage"),
     (2, "2026-12-20-amm-slippage-dex-cex-arbitrage"),
 }
-ARCHIVE_IDS = {pair[0] for pair in ARCHIVE_EXCEPTIONS}
-ARCHIVE_CATEGORY = "早期存档"
 
-ALLOWED_CORE_CATEGORIES = {
-    "密码学基础",
-    "数据结构与编码",
-    "账本与状态机",
-    "虚拟机与执行层",
-    "共识协议",
-    "零知识证明",
-    "协议与网络层",
-    "扩容与跨链原理",
+# Allowed categories for non-directional arbitrage, event edge & capital-protection underlying mechanics
+ALLOWED_CATEGORIES = {
+    "衍生品微结构",
+    "DEX与流动性",
+    "借贷与清算",
+    "稳定币与脱锚",
+    "事件与空投红利",
+    "事件与黑天鹅微结构",
+    "跨链与路由",
+    "MEV与防割",
+    "结构性收益底层",
+    "资金效率与损耗",
+    "安全与保本底层",
 }
-FORBIDDEN_TRADING_TERMS = (
-    "交易策略",
+# Reject subjective directional speculation / price-prediction hype (while keeping structural non-directional arbitrage)
+FORBIDDEN_SPECULATION_TERMS = (
     "行情预测",
-    "套利",
-    "资金费率",
-    "期现",
-    "做多",
-    "做空",
-    "合约交易",
-    "永续合约",
-    "仓位",
+    "主观猜涨跌",
+    "k线战法",
     "喊单",
-    "dex-cex",
-    "k线",
-    "爆仓风控",
-    "现货对冲",
-    "实盘交易",
+    "带单",
+    "百倍币",
+    "暴富",
+    "必涨",
+    "内幕消息",
+    "实盘抄底",
+    "保本高息承诺",
 )
+CLAUSE_SPLIT_RE = re.compile(r"[，。；！？\n\r（）()：:·—–]+|(?:但是|不过|然而|反而|但|却)")
+_SPEC_TERM_ALT = "|".join(re.escape(t) for t in sorted(FORBIDDEN_SPECULATION_TERMS, key=len, reverse=True))
+_DISCLAIMER_QUALIFIER = r"(?:任何|一切|各类|各种|主观|盲目|个币|山寨币|币圈|无脑|高风险|情绪化|过度)?"
+_DISCLAIMER_ITEM = (
+    rf"(?:{_DISCLAIMER_QUALIFIER}"
+    rf"(?:{_SPEC_TERM_ALT}|主观交易|价格预测|k线预测|k线指标|投资建议|实盘接口|私钥|助记词))"
+)
+DISCLAIMER_ENUM_RE = re.compile(
+    rf"(?:严禁|禁止|拒绝|不含|不做|不写|不画|不给|不搞|不涉及|避免|远离|杜绝|反对)"
+    rf"(?:的)?{_DISCLAIMER_ITEM}(?:(?:[、/]|以及|及|与|和|或者|或){_DISCLAIMER_ITEM})*"
+)
+BLOCK_TAGS = {
+    "p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6",
+    "td", "th", "tr", "blockquote", "section", "article",
+    "header", "footer", "pre", "dt", "dd", "figcaption", "br", "hr",
+}
 BUILT_TS_RE = re.compile(r"最近构建：\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC")
 
 
 class _HtmlInspector(HTMLParser):
-    """Collect tag-aware href/src references, title/h1 text, element IDs, duplicate IDs, and inline scripts."""
+    """Collect tag-aware href/src references, block-merged visible text, title/h1 text, element IDs, and inline scripts."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -95,18 +110,30 @@ class _HtmlInspector(HTMLParser):
         self.scripts: list[str] = []
         self._in_script = False
         self._script_buf: list[str] = []
+        self._in_style = False
         self._in_title = False
         self._title_buf: list[str] = []
         self._in_h1 = False
         self._h1_buf: list[str] = []
+        self._block_buf: list[str] = []
         self.titles: list[str] = []
         self.h1s: list[str] = []
+        self.visible_text_chunks: list[str] = []
         self.has_title = False
         self.has_utf8_meta = False
+
+    def _flush_block(self) -> None:
+        if self._block_buf:
+            merged = "".join(self._block_buf).strip()
+            if merged:
+                self.visible_text_chunks.append(merged)
+            self._block_buf = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t in BLOCK_TAGS:
+            self._flush_block()
         if t == "title":
             self.has_title = True
             self._in_title = True
@@ -114,6 +141,8 @@ class _HtmlInspector(HTMLParser):
         elif t == "h1":
             self._in_h1 = True
             self._h1_buf = []
+        elif t == "style":
+            self._in_style = True
         elif t == "meta" and attr_map.get("charset", "").strip().lower() == "utf-8":
             self.has_utf8_meta = True
 
@@ -127,16 +156,23 @@ class _HtmlInspector(HTMLParser):
             if attr_name in attr_map and attr_map[attr_name].strip():
                 self.refs.append((t, attr_name, attr_map[attr_name].strip()))
 
-        if t == "script" and "src" not in attr_map:
+        if t == "script":
+            self._flush_block()
             self._in_script = True
             self._script_buf = []
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
+        if t in BLOCK_TAGS:
+            self._flush_block()
         if t == "script" and self._in_script:
             self._in_script = False
-            self.scripts.append("".join(self._script_buf))
+            script_text = "".join(self._script_buf)
+            if script_text.strip():
+                self.scripts.append(script_text)
             self._script_buf = []
+        elif t == "style" and self._in_style:
+            self._in_style = False
         elif t == "title" and self._in_title:
             self._in_title = False
             self.titles.append("".join(self._title_buf).strip())
@@ -149,10 +185,19 @@ class _HtmlInspector(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._in_script:
             self._script_buf.append(data)
+            return
+        if self._in_style:
+            return
         if self._in_title:
             self._title_buf.append(data)
+            return
         if self._in_h1:
             self._h1_buf.append(data)
+        self._block_buf.append(data)
+
+    def close(self) -> None:
+        super().close()
+        self._flush_block()
 
 
 def load_data(data_file: Path = DATA_FILE) -> dict:
@@ -241,14 +286,13 @@ def is_allowed_site_relpath(rel_path: str, expected_posts: set[str] | None = Non
     return False, f"unrecognized path: {rel_path}"
 
 
-def _render_post_card(item: dict, is_archive: bool = False) -> str:
+def _render_post_card(item: dict) -> str:
     tags_html = "".join(f'<span class="tag">#{html.escape(t)}</span>' for t in item.get("tags", []))
     sim_badge = (
         f'<span class="badge badge-green">交互实验：{html.escape(item["simulator"])}</span>'
         if item.get("simulator")
         else ""
     )
-    cat_badge_cls = "badge-amber" if is_archive else "badge-blue"
     search_blob = " ".join(
         [item["title"], item["category"], item["summary"], " ".join(item.get("tags", []))]
     ).lower()
@@ -261,7 +305,7 @@ def _render_post_card(item: dict, is_archive: bool = False) -> str:
             <span>{html.escape(item['date'])}</span>
             <span>·</span>
             <span>约 {item.get('reading_minutes', 5)} 分钟</span>
-            <span class="badge {cat_badge_cls}">{html.escape(item['category'])}</span>
+            <span class="badge badge-blue">{html.escape(item['category'])}</span>
             {sim_badge}
           </div>
           <h2>{html.escape(item['title'])}</h2>
@@ -277,29 +321,17 @@ def build_index(data: dict) -> str:
     published = sorted(data.get("published", []), key=lambda x: (x["date"], x["id"]), reverse=True)
     backlog = data.get("backlog", [])
 
-    core_posts = [item for item in published if (item["id"], item["slug"]) not in ARCHIVE_EXCEPTIONS]
-    archive_posts = [item for item in published if (item["id"], item["slug"]) in ARCHIVE_EXCEPTIONS]
-
-    categories = sorted({item["category"] for item in core_posts})
+    categories = sorted({item["category"] for item in published})
     latest_date = published[0]["date"] if published else "暂无"
 
-    pill_buttons = [f'<button class="pill active" data-cat="all">全部底层原理 ({len(core_posts)})</button>']
+    pill_buttons = [f'<button class="pill active" data-cat="all">全部 ({len(published)})</button>']
     for cat in categories:
-        cnt = sum(1 for item in core_posts if item["category"] == cat)
+        cnt = sum(1 for item in published if item["category"] == cat)
         pill_buttons.append(
             f'<button class="pill" data-cat="{html.escape(cat)}">{html.escape(cat)} ({cnt})</button>'
         )
 
-    core_cards_html = (
-        "".join(_render_post_card(item, is_archive=False) for item in core_posts)
-        if core_posts
-        else (
-            '<div class="callout"><strong>首期底层原理实验待排期发布（DAY 003 起）</strong>：'
-            "站点已完成方向切换，将于下次北京时间 09:00 定时任务自动部署首篇加密底层原理交互实验（SHA-256 与 PoW 难度目标），并经 Codex Astra High 独立复核后上线。</div>"
-        )
-    )
-
-    archive_cards_html = "".join(_render_post_card(item, is_archive=True) for item in archive_posts)
+    post_cards_html = "".join(_render_post_card(item) for item in published)
 
     preview_count = min(8, len(backlog))
     backlog_cards = []
@@ -321,7 +353,7 @@ def build_index(data: dict) -> str:
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{html.escape(site['title'])} — {html.escape(site['subtitle'])}</title>
-  <meta name="description" content="自 DAY 003 起每天自动更新一篇加密货币底层原理与密码学内核交互实验报告，经 Codex Astra High 复核后静态部署。" />
+  <meta name="description" content="每天自动更新一篇加密非方向性套利、事件红利与底层保本机制实证报告，自 DAY 003 起新增文章推送前须经 Codex Astra High 独立复核并附带浏览器内交互式模拟器。" />
   <link rel="stylesheet" href="assets/style.css" />
 </head>
 <body>
@@ -336,22 +368,22 @@ def build_index(data: dict) -> str:
 
     <section class="hero">
       <h1>{html.escape(site['subtitle'])}</h1>
-      <p>自 <strong>DAY 003</strong> 起全面聚焦密码学基础、Merkle/MPT 状态树、共识容错、EVM 虚拟机、零知识证明与 Rollup 协议内核；每日完成「规范查证 + 原理拆解 + 浏览器交互实验 + Codex Astra High 独立复核」静态部署。早期 DAY 001–002 两篇市场微结构研究已独立归档于页底。</p>
+      <p>不猜涨跌、不画 K 线、不做喊单；专注拆解稳定币脱锚、借贷利率与清算、空投/打新 EV、黑天鹅微结构、MEV 防割、跨链价差与链上防冻防盗底层——每篇讲透「收益来源 + 扣除磨损后的真实净收益 + 翻车边界」。自 DAY 003 起，后续新增文章推送公网前均须通过 Codex Astra High 独立复核（DAY 001–002 为接入复核门禁前的首发两期）。</p>
       <div class="stats-row">
         <div class="stat-card">
-          <div class="stat-label">底层原理已部署</div>
-          <div class="stat-value">{len(core_posts)}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">早期历史存档</div>
-          <div class="stat-value">{len(archive_posts)}</div>
+          <div class="stat-label">已部署期数</div>
+          <div class="stat-value">{len(published)}</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">最近更新</div>
           <div class="stat-value">{html.escape(latest_date)}</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">待排期底层主题</div>
+          <div class="stat-label">覆盖主题分类</div>
+          <div class="stat-value">{len(categories)}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">待排期实战主题</div>
           <div class="stat-value">{len(backlog)}</div>
         </div>
       </div>
@@ -362,32 +394,24 @@ def build_index(data: dict) -> str:
         <div class="pill-group" id="catPills">
           {''.join(pill_buttons)}
         </div>
-        <input class="search-input" id="searchInput" type="search" placeholder="搜索密码学、共识、数据结构或标签..." />
+        <input class="search-input" id="searchInput" type="search" placeholder="搜索套利机制、清算、脱锚、MEV 或防冻..." />
       </div>
 
       <div class="post-grid" id="postGrid">
-        {core_cards_html}
+        {post_cards_html}
       </div>
     </section>
 
     <section class="card" style="margin-top: 28px;">
-      <h2>近期 {preview_count} 期底层原理预告（队列共 {len(backlog)} 期）</h2>
-      <p style="color: var(--muted); font-size: 0.9rem;">每次定时运行按「密码学 → 数据结构 → 状态机与虚拟机 → 共识协议 → 零知识与扩容」依次推进，严禁新增交易或套利主题，推送前必经 Codex Astra High 独立复核。</p>
+      <h2>近期 {preview_count} 期实战预告（队列共 {len(backlog)} 期）</h2>
+      <p style="color: var(--muted); font-size: 0.9rem;">聚焦「底层机制 × 个人净收益提升与保本防割」，拒绝主观猜涨跌与行情喊单；推送前必经 Codex Astra High 独立复核。</p>
       <div class="backlog-list">
         {''.join(backlog_cards)}
       </div>
     </section>
 
-    <section class="card" style="margin-top: 24px;">
-      <h2>早期存档（DAY 001–002 · 转型前市场微结构研究）</h2>
-      <p style="color: var(--muted); font-size: 0.9rem;">以下两篇为本站转型前的早期存档，仅保留历史链接与交互模拟器，后续更新不再涵盖交易或套利策略。</p>
-      <div class="post-grid" id="archiveGrid">
-        {archive_cards_html}
-      </div>
-    </section>
-
     <footer class="footer">
-      <span>自 DAY 003 起专注密码学与区块链底层原理学习（早期两篇交易研究保留归档）· 不含实盘接口</span>
+      <span>仅限非方向性底层机制与收益/损耗测算研究 · 不含主观喊单、投资建议与实盘接口</span>
       <span>最近构建：{built_utc}</span>
     </footer>
   </div>
@@ -396,7 +420,6 @@ def build_index(data: dict) -> str:
     (function () {{
       const pills = Array.from(document.querySelectorAll('#catPills .pill'));
       const cards = Array.from(document.querySelectorAll('#postGrid .post-card'));
-      const archiveCards = Array.from(document.querySelectorAll('#archiveGrid .post-card'));
       const search = document.getElementById('searchInput');
       let currentCat = 'all';
 
@@ -406,10 +429,6 @@ def build_index(data: dict) -> str:
           const matchCat = currentCat === 'all' || card.dataset.cat === currentCat;
           const matchText = !q || (card.dataset.search || '').includes(q);
           card.style.display = (matchCat && matchText) ? 'block' : 'none';
-        }});
-        archiveCards.forEach(card => {{
-          const matchText = !q || (card.dataset.search || '').includes(q);
-          card.style.display = matchText ? 'block' : 'none';
         }});
       }}
 
@@ -429,11 +448,37 @@ def build_index(data: dict) -> str:
 """
 
 
-def _check_non_trading_text(label: str, texts: list[str]) -> list[str]:
-    joined = " ".join(texts).lower()
-    hits = [term for term in FORBIDDEN_TRADING_TERMS if term in joined]
+def _normalize_term_text(text: str) -> str:
+    """Normalize NFKC full/half-width, case, and strip internal whitespace so spaced variants cannot bypass term checks."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).lower()
+
+
+def _check_non_speculative_text(label: str, texts: list[str], *, allow_negated_disclaimers: bool = False) -> list[str]:
+    hits: list[str] = []
+    seen_hits: set[str] = set()
+    for raw_text in texts:
+        if not raw_text:
+            continue
+        clauses = CLAUSE_SPLIT_RE.split(raw_text) if allow_negated_disclaimers else [raw_text]
+        for clause in clauses:
+            norm_clause = _normalize_term_text(clause)
+            if not norm_clause:
+                continue
+            exempt_spans = (
+                [(m.start(), m.end()) for m in DISCLAIMER_ENUM_RE.finditer(norm_clause)]
+                if allow_negated_disclaimers
+                else []
+            )
+            for term in FORBIDDEN_SPECULATION_TERMS:
+                for m in re.finditer(re.escape(term), norm_clause):
+                    if any(s <= m.start() and m.end() <= e for s, e in exempt_spans):
+                        continue
+                    if term not in seen_hits:
+                        seen_hits.add(term)
+                        hits.append(term)
+                    break
     if hits:
-        return [f"Trading/arbitrage term(s) {hits} forbidden in {label}"]
+        return [f"Subjective speculation/hype term(s) {hits} forbidden in {label}"]
     return []
 
 
@@ -442,7 +487,7 @@ def _check_html_content(
     text: str,
     *,
     require_back_link: bool,
-    enforce_non_trading_headings: bool,
+    enforce_non_speculative_content: bool,
     expected_posts: set[str],
     target_exists_fn: Callable[[tuple[str, ...]], bool],
     site_dir_for_resolve: Path | None = None,
@@ -450,6 +495,7 @@ def _check_html_content(
     errors: list[str] = []
     parser = _HtmlInspector()
     parser.feed(text)
+    parser.close()
 
     if not parser.has_utf8_meta:
         errors.append(f"HTML missing <meta charset='utf-8'>: {rel_posix}")
@@ -458,8 +504,21 @@ def _check_html_content(
     if parser.duplicate_ids:
         errors.append(f"HTML has duplicate DOM id(s) in {rel_posix}: {', '.join(sorted(set(parser.duplicate_ids)))}")
 
-    if enforce_non_trading_headings:
-        errors.extend(_check_non_trading_text(f"HTML headings of {rel_posix}", parser.titles + parser.h1s))
+    if enforce_non_speculative_content:
+        errors.extend(
+            _check_non_speculative_text(
+                f"HTML headings of {rel_posix}",
+                parser.titles + parser.h1s,
+                allow_negated_disclaimers=False,
+            )
+        )
+        errors.extend(
+            _check_non_speculative_text(
+                f"HTML visible text of {rel_posix}",
+                parser.visible_text_chunks,
+                allow_negated_disclaimers=True,
+            )
+        )
 
     # Check literal getElementById(...) / el('...') references inside inline scripts
     missing_dom_ids: set[str] = set()
@@ -546,7 +605,6 @@ def _validate_snapshot(
     seen_titles: set[str] = set()
     seen_files: set[str] = set()
     expected_posts: set[str] = set()
-    post_meta_by_file: dict[str, tuple[int, str]] = {}
 
     for idx, item in enumerate(published):
         item_id = item.get("id")
@@ -607,27 +665,18 @@ def _validate_snapshot(
             else:
                 seen_files.add(file_rel)
                 expected_posts.add(file_rel)
-                if isinstance(item_id, int):
-                    post_meta_by_file[file_rel] = (item_id, slug)
 
-        # Archive exception strictly bound to exact (id, slug) pairs
-        is_archive = (item_id, slug) in ARCHIVE_EXCEPTIONS
-        if is_archive:
-            if cat != ARCHIVE_CATEGORY:
-                errors.append(f"Archive entry DAY {item_id:03d} must use category '{ARCHIVE_CATEGORY}', got '{cat}'")
-        else:
-            if isinstance(item_id, int) and item_id in ARCHIVE_IDS:
-                errors.append(f"published[{idx}]: reserved archive id {item_id} cannot be reused with slug '{slug}'")
-            if cat not in ALLOWED_CORE_CATEGORIES:
-                errors.append(f"DAY {item_id} category '{cat}' not in underlying-principles whitelist")
-            errors.extend(
-                _check_non_trading_text(
-                    f"published DAY {item_id}",
-                    [title, cat, item.get("summary", ""), simulator, " ".join(item.get("tags", []))],
-                )
+        # Unified category & anti-speculation scope check for all published posts
+        if cat not in ALLOWED_CATEGORIES:
+            errors.append(f"DAY {item_id} category '{cat}' not in allowed non-directional edge whitelist")
+        errors.extend(
+            _check_non_speculative_text(
+                f"published DAY {item_id}",
+                [title, cat, item.get("summary", ""), simulator, " ".join(item.get("tags", []))],
             )
+        )
 
-    # Validate backlog uniqueness, non-overlap with published, and underlying-principles scope
+    # Validate backlog uniqueness, non-overlap with published, and scope
     seen_backlog_topics: set[str] = set()
     for idx, b in enumerate(backlog):
         topic = (b.get("topic") or "").strip()
@@ -642,9 +691,9 @@ def _validate_snapshot(
         seen_backlog_topics.add(low_topic)
         if low_topic in seen_titles:
             errors.append(f"Backlog topic duplicates published title: {topic}")
-        if cat not in ALLOWED_CORE_CATEGORIES:
-            errors.append(f"backlog[{idx}] category '{cat}' not in underlying-principles whitelist")
-        errors.extend(_check_non_trading_text(f"backlog[{idx}]", [topic, cat, sim]))
+        if cat not in ALLOWED_CATEGORIES:
+            errors.append(f"backlog[{idx}] category '{cat}' not in allowed non-directional edge whitelist")
+        errors.extend(_check_non_speculative_text(f"backlog[{idx}]", [topic, cat, sim]))
 
     # Snapshot whitelist, binary-type enforcement & universal secret scan
     for rel_posix, raw in sorted(files_map.items()):
@@ -681,14 +730,12 @@ def _validate_snapshot(
         if raw is None or (disk_site_dir is not None and not _exact_case_file_exists(disk_site_dir, tuple(file_rel.split("/")))):
             errors.append(f"Missing or case-mismatched post file: {file_rel}")
             continue
-        pair = post_meta_by_file.get(file_rel)
-        enforce_non_trading = pair not in ARCHIVE_EXCEPTIONS
         errors.extend(
             _check_html_content(
                 file_rel,
                 raw.decode("utf-8", errors="replace"),
                 require_back_link=True,
-                enforce_non_trading_headings=enforce_non_trading,
+                enforce_non_speculative_content=True,
                 expected_posts=expected_posts,
                 target_exists_fn=_target_exists,
                 site_dir_for_resolve=disk_site_dir,
@@ -706,7 +753,7 @@ def _validate_snapshot(
                 "index.html",
                 index_text,
                 require_back_link=False,
-                enforce_non_trading_headings=False,
+                enforce_non_speculative_content=False,
                 expected_posts=expected_posts,
                 target_exists_fn=_target_exists,
                 site_dir_for_resolve=disk_site_dir,

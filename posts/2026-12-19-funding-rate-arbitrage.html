@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DAY 001（早期存档）· 永续合约资金费率与期现套利 — Crypto Core Daily</title>
+  <title>DAY 001 · 永续合约资金费率与期现套利 — Crypto Edge Daily</title>
   <meta name="description" content="拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘黑天鹅负费率成因，内置可交互阻尼曲线与期现套利风控模拟器。" />
   <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body>
   <div class="container">
     <header class="topbar">
-      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Core Daily</a>
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Edge Daily</a>
       <div class="nav-meta">
         <a href="../index.html">← 返回全部期数</a>
         <span>DAY 001 · 2026-12-19</span>
@@ -23,15 +23,11 @@
           <span>DAY 001</span>
           <span>·</span>
           <span>2026-12-19</span>
-          <span class="badge badge-amber">早期存档</span>
           <span class="badge badge-blue">衍生品微结构</span>
           <span class="badge badge-green">含 2 个交互模拟器</span>
         </div>
         <h1>永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？</h1>
         <p class="article-lead">永续合约没有交割日，全靠「资金费率」把合约价拉回现货指数价；当市场恐慌砸盘把合约压到大幅贴水时，空头被迫持续向多头付息，这就构成了加密货币最经典的资金费率套利微结构。</p>
-        <div class="callout callout-warn">
-          <strong>早期归档说明</strong>：本文为站点转型前的早期市场微结构存档（保留原链接）；自 <strong>DAY 003</strong> 起，本站已全面聚焦密码学与区块链底层原理学习与交互实验，不再新增交易或套利主题。
-        </div>
       </div>
 
       <section class="card">
@@ -43,7 +39,7 @@
         </div>
         <ul>
           <li><strong>阻尼死区 <code>P ∈ [-0.04%, +0.06%]</code></strong>：只要合约相对现货的偏离度落在这个区间内，<code>I - P</code> 不会被截断，<code>P + (I - P)</code> 恰好抵消为常量 <code>I = +0.01%</code>。这就是正常行情下多数主流币费率长期纹丝不动停在 <code>+0.01%</code> 的数学原因。</li>
-          <li><strong>突破阻尼区</strong>：一旦极端买盘把合约推高超过 <code>+0.06%</code>，或恐慌空头把合约砸低跌破 <code>-0.04%</code>，<code>clamp</code> 触及上下限，多出来的溢价/贴水将 1:1 线性传导进资金费率，驱动费率急剧飙升或深度转负。</li>
+          <li><strong>突破阻尼区与转负阈值</strong>：一旦买盘把合约推高超过 <code>+0.06%</code>，费率自 <code>+0.01%</code> 向上线性拉开；反过来，当贴水跌破阻尼下界 <code>-0.04%</code> 时，费率开始从 <code>+0.01%</code> 线性回落，在 <code>P = -0.05%</code> 处恰好归零（<code>0%</code>），<strong>只有当 <code>P &lt; -0.05%</code> 时资金费率才真正转负</strong>。</li>
           <li><strong>结算频率加快（<code>N</code> 变小）</strong>：交易所面对剧烈脱锚时常把结算间隔从 8h 缩短到 4h 或 1h；公式中除以 <code>8 / N</code> 仅缩放单次基准，但在高溢价/贴水持续存在时，单位时间内的累计资金费流转会显著加快。</li>
         </ul>
 
@@ -54,7 +50,7 @@
               <span>平均溢价指数 P（合约相对现货偏离）</span>
               <span class="control-val" id="valP">+0.01%</span>
             </div>
-            <input type="range" id="inP" min="-0.30" max="0.30" step="0.01" value="0.01" />
+            <input type="range" id="inP" min="-0.30" max="0.30" step="0.005" value="0.01" />
           </div>
           <div class="control">
             <div class="control-head">
@@ -99,14 +95,14 @@
 
       <section class="card">
         <h2>2. 真实案例：黑天鹅砸盘时，负费率是如何被「打穿」的？</h2>
-        <p>以 <strong>2026 年 10 月 29 日币安热钱包被盗约 63.6 亿美元事件</strong>后的市场微结构为例，恐慌冲击沿三条链路把永续资金费率迅速打入深负区间：</p>
+        <p>以 <strong>2026 年 10 月 29 日币安热钱包被盗约 63.6 亿美元事件</strong>为例，结合已公开市场观测与永续合约定价机制，可以看到极端事件中资金费率并非一刀切同步转负，而是率先在受冲击最集中的合约上击穿阻尼下界：</p>
         <ol>
-          <li><strong>恐慌对冲与单边做空集中到永续市场</strong>：突发利空下，现货持有者想立刻对冲风险，但提币暂停与借现货做空门槛高，最快的通道是在永续合约市价开空，直接把永续价格砸到明显低于现货指数（<code>P &lt;&lt; -0.04%</code>）。</li>
-          <li><strong>套利盘的「反向搬运」出现摩擦</strong>：理论上当合约大幅贴水、费率深负时，套利者应「借现货卖出 + 永续开多」吃负费率并把价差拉平；但在极端波动与暂停提币窗口里，全市场借币额度瞬间告罄、借币年化暴涨，导致套利资金不敢满额进场，贴水与负费率被迫停留数小时至数天。</li>
-          <li><strong>均值回归</strong>：随着 Tether/Circle 迅速冻结约 27–30 亿美元被盗稳定币、币安声明自有储备全额兜底并分批恢复提币，恐慌空头平仓离场，永续贴水收敛，资金费率在 48–72 小时内回归常态。</li>
+          <li><strong>恐慌对冲与单边做空向局部合约集中</strong>：突发安全事件且交易所暂停提币后，现货持有者急于对冲敞口，永续合约市价开空阻力最低。据 CoinDesk 2026 年 10 月 30 日市场记录，当日全网爆仓升至约 15.7 亿美元，<strong>BTC 与 ETH 永续资金费率当时仍维持正值，而 BNB、SOL、NEAR 等部分山寨币合约资金费率率先转负</strong>（按公式推演，意味着这些受冲击更集中的合约平均溢价指数已跌破 <code>-0.05%</code> 转负临界点；具体成因属机制推演）。</li>
+          <li><strong>反向套利盘面临摩擦（机制推演/假设）</strong>：理论上当合约大幅贴水、费率转负时，套利者应「借现货卖出 + 永续开多」吃负费率并把价差拉平；但在极端波动与暂停提币窗口中，现货借币供给趋紧、借币利率抬升以及跨所保证金调拨受阻，常使反向套利资金难以满额进场，导致局部贴水与负费率难以瞬间抹平。</li>
+          <li><strong>兜底冻结落地与贴水缓和</strong>：随着稳定币发行方（Tether 冻结逾 15 亿美元 USDT、Circle 冻结约 8.23–11 亿美元 USDC）及 Arbitrum 安全委员会等链级处置合计冻结或拦截约 27–30 亿美元资产（币安与 Elliptic 披露口径约 28.5 亿美元），加上币安声明以自有储备和 SAFU 全额兜底并于 11 月 1 日分批恢复提币，市场恐慌情绪缓解，部分合约贴水压力随之缓和。</li>
         </ol>
         <div class="callout callout-warn">
-          <strong>事实与口径边界</strong>：上述事件路径（10-29 爆出被盗、BTC 一度跌至约 $76,650、ETH 下破至 $2,150–$2,250、主流所永续资费深度转负并在 48–72 小时修复）均来自公开报道汇总；具体某交易对在每一结算点的精确基点与借币利率曲线，需另行拉取交易所历史 API 验证，本页不虚构单点数据。
+          <strong>事实与假设边界</strong>：已公开报道核实的事实包括——2026-10-29 币安被盗约 63.6 亿美元、多方合计冻结/拦截约 27–30 亿美元（口径约 28.5 亿美元）、币安于 10-29 暂停提币并于 11-01 分批恢复、CoinDesk 10 月 30 日记录全网爆仓约 15.7 亿美元且当时 BTC/ETH 资费为正而 BNB/SOL/NEAR 等部分合约资费转负。第 2 条中的借币供给趋紧属通用微结构机制推演（假设），且各合约逐 8h 精确资费序列及具体回归耗时尚未拉取交易所历史 API 逐点复核，本页不虚构恢复时长或单点数值。
         </div>
       </section>
 
@@ -237,16 +233,16 @@
       <section class="card">
         <h2>5. 核验来源与研究声明</h2>
         <ul>
-          <li>Binance Futures 官方文档：<em>Introduction to Binance Futures Funding Rates</em>（<code>F = [P + clamp(I - P, -0.05%, +0.05%)] ÷ (8/N)</code>，默认 <code>I = 0.01% / 8h</code>）。</li>
-          <li>公开事件记录：2026 年 10 月 29 日币安热钱包被盗事件（TRM Labs、Elliptic 及公开市场报道）。</li>
+          <li>Binance Futures 官方文档：<a href="https://www.binance.com/zh-CN/support/faq/detail/360033525031" target="_blank" rel="noopener">币安合约资金费率简介</a>（<code>F = [P + clamp(I - P, -0.05%, +0.05%)] ÷ (8/N)</code>，默认 <code>I = 0.01% / 8h</code>）。</li>
+          <li>公开事件记录：2026 年 10 月 29 日币安热钱包被盗事件——<a href="https://www.binance.com/zh-CN/support/announcement/detail/d3306d9dca5243548c813b605e1d1751" target="_blank" rel="noopener">币安官方公告</a>、<a href="https://www.elliptic.co/insights/binance-largest-hack-in-history/" target="_blank" rel="noopener">Elliptic 链上调查</a>及 <a href="https://www.coindesk.com/markets/2026/10/30/crypto-liquidations-jump-to-usd1-57-billion-as-binance-hack-sends-bitcoin-ether-lower" target="_blank" rel="noopener">CoinDesk 2026-10-30 市场记录</a>（全网爆仓约 15.7 亿美元，当时 BTC/ETH 资费仍为正，BNB/SOL/NEAR 等部分合约转负；多方合计冻结/拦截约 27–30 亿美元；具体交易对逐期资费时间序列与借币曲线待历史 API 复核）。</li>
           <li>模型假设声明：本页强平偏离估算采用简化维持保证金率 <code>0.5%</code> 且忽略阶梯保证金与标记价格瞬时偏离，仅用于理解微结构与风控量级，不构成交易建议。</li>
         </ul>
       </section>
     </article>
 
     <footer class="footer">
-      <a href="../index.html">← 返回 Crypto Core Daily 首页</a>
-      <span>DAY 001（早期存档）· 自 DAY 003 起全面聚焦加密底层原理</span>
+      <a href="../index.html">← 返回 Crypto Edge Daily 首页</a>
+      <span>DAY 001 · 每日 09:00 (Asia/Shanghai) 自动投产</span>
     </footer>
   </div>
 
@@ -272,7 +268,24 @@
       function calcFunding(pPct, nHours) {
         const interest = 0.01; // 0.01% per 8h
         const raw8h = pPct + clamp(interest - pPct, -0.05, 0.05);
-        return raw8h / (8 / nHours);
+        const f = raw8h / (8 / nHours);
+        return Math.abs(f) < 1e-9 ? 0 : f;
+      }
+
+      function classifyFundingZone(pPct, f) {
+        if (pPct >= -0.04 - 1e-9 && pPct <= 0.06 + 1e-9) {
+          return { label: '阻尼死区', cls: '', sub: 'P 被 clamp 抵消，钉住基准利率' };
+        }
+        if (pPct > 0.06 + 1e-9) {
+          return { label: '高溢价突破', cls: 'num-pos', sub: '多头拥挤，费率向上线性拉开' };
+        }
+        if (f > 0) {
+          return { label: '贴水回落区（仍为正）', cls: 'num-warn', sub: 'P 跌破 -0.04% 后费率下降，但在 P > -0.05% 时仍为正' };
+        }
+        if (f === 0) {
+          return { label: '零费率临界点', cls: '', sub: 'P = -0.05%，贴水与 +0.05% 阻尼恰好抵消归零' };
+        }
+        return { label: '深贴水转负区', cls: 'num-neg', sub: 'P < -0.05%，资金费率真正转负（空头付给多头）' };
       }
 
       function drawClampChart(curP, nHours) {
@@ -360,30 +373,24 @@
         const daily = f * periodsPerDay;
         const apr = daily * 365;
 
-        valP.textContent = (p >= 0 ? '+' : '') + p.toFixed(2) + '%';
+        valP.textContent = (p >= 0 ? '+' : '') + p.toFixed(3).replace(/0$/, '') + '%';
         valN.textContent = `${n}h（每日 ${periodsPerDay} 次）`;
 
-        if (p >= -0.04 && p <= 0.06) {
-          kpiZone.textContent = '阻尼死区';
-          kpiZone.className = 'kpi-num';
-          kpiZoneSub.textContent = 'P 被 clamp 抵消，钉住基准利率';
-        } else if (p > 0.06) {
-          kpiZone.textContent = '高溢价突破';
-          kpiZone.className = 'kpi-num num-pos';
-          kpiZoneSub.textContent = '多头拥挤，费率向上线性拉开';
-        } else {
-          kpiZone.textContent = '深贴水突破';
-          kpiZone.className = 'kpi-num num-neg';
-          kpiZoneSub.textContent = '恐慌砸盘，费率向下转负';
-        }
+        const zone = classifyFundingZone(p, f);
+        kpiZone.textContent = zone.label;
+        kpiZone.className = 'kpi-num' + (zone.cls ? ' ' + zone.cls : '');
+        kpiZoneSub.textContent = zone.sub;
 
-        kpiF.textContent = (f >= 0 ? '+' : '') + f.toFixed(4) + '%';
-        kpiF.className = 'kpi-num ' + (f >= 0 ? 'num-pos' : 'num-neg');
+        const fmtSigned = (v, digits) => (v > 0 ? '+' : (v < 0 ? '-' : '')) + Math.abs(v).toFixed(digits) + '%';
+        const signCls = v => (v > 0 ? 'num-pos' : (v < 0 ? 'num-neg' : ''));
+
+        kpiF.textContent = fmtSigned(f, 4);
+        kpiF.className = 'kpi-num' + (signCls(f) ? ' ' + signCls(f) : '');
         kpiPayDir.textContent = f > 0 ? '多头付给空头' : (f < 0 ? '空头付给多头' : '双向零结算');
-        kpiDaily.textContent = (daily >= 0 ? '+' : '') + daily.toFixed(4) + '%';
+        kpiDaily.textContent = fmtSigned(daily, 4);
         kpiPeriods.textContent = `每日结算 ${periodsPerDay} 次`;
-        kpiApr.textContent = (apr >= 0 ? '+' : '') + apr.toFixed(2) + '%';
-        kpiApr.className = 'kpi-num ' + (apr >= 0 ? 'num-pos' : 'num-neg');
+        kpiApr.textContent = fmtSigned(apr, 2);
+        kpiApr.className = 'kpi-num' + (signCls(apr) ? ' ' + signCls(apr) : '');
 
         drawClampChart(p, n);
       }

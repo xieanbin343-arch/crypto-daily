@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DAY 002（早期存档）· 恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利 — Crypto Core Daily</title>
-  <meta name="description" content="拆解 Uniswap V2 恒定乘积公式、大单非线性滑点与 DEX-CEX 最优反向套利闭式解，复盘链上极端滑点与 MEV 回扫案例，内置双曲线轨迹与 TWAP 拆单交互模拟器。" />
+  <title>DAY 002 · 恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利 — Crypto Edge Daily</title>
+  <meta name="description" content="拆解 Uniswap V2 恒定乘积公式、大单均价滑点、二次边际偏离与凸性损耗及 DEX-CEX 最优反向套利闭式解，复盘链上极端滑点与 MEV 回扫案例，内置双曲线轨迹与 TWAP 拆单交互模拟器。" />
   <link rel="stylesheet" href="../assets/style.css" />
 </head>
 <body>
   <div class="container">
     <header class="topbar">
-      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Core Daily</a>
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Edge Daily</a>
       <div class="nav-meta">
         <a href="../index.html">← 返回全部期数</a>
         <span>DAY 002 · 2026-12-20</span>
@@ -23,23 +23,19 @@
           <span>DAY 002</span>
           <span>·</span>
           <span>2026-12-20</span>
-          <span class="badge badge-amber">早期存档</span>
           <span class="badge badge-blue">DEX与流动性</span>
           <span class="badge badge-green">含 2 个交互模拟器</span>
         </div>
         <h1>恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利</h1>
-        <p class="article-lead">自动做市商没有订单簿，池内价格只由两种资产的库存比值决定。一笔占池子单边深度 10% 的市价大单，就会把成交均价推高超过 10%、把池内边际价推偏逾 21%——多出来的价差不会消失，而是在同一区块内变成套利机器人与区块构建者的「确定性奖金」。</p>
-        <div class="callout callout-warn">
-          <strong>早期归档说明</strong>：本文为站点转型前的早期市场微结构存档（保留原链接）；自 <strong>DAY 003</strong> 起，本站已全面聚焦密码学与区块链底层原理学习与交互实验，不再新增交易或套利主题。
-        </div>
+        <p class="article-lead">自动做市商没有订单簿，池内价格只由两种资产的库存比值决定。在 0.3% 标准费率下，一笔占池子单边深度 10% 的市价大单，会把成交均价推高约 10.30%、把池内边际价推偏约 20.97%（零费率极限下精确为 21%）——只要偏离跨过双边费率与 Gas 门槛，多出来的价差就会成为同区块内套利者与区块构建者竞价争夺的套利空间。</p>
       </div>
 
       <section class="card">
         <h2>30 秒结论</h2>
         <div class="callout">
           <ul>
-            <li><strong>滑点呈凸性放大</strong>：在 Uniswap V2 恒定乘积池（<code>x·y = k</code>）中，用 <code>Δy</code> 计价资产买入基础资产时，成交均价相对初始价的恶化率严格等于 <code>f/(1-f) + Δy/y</code>；单笔吃掉单边储备 <code>y</code> 的比例越高，交易者付出的超额成本越陡峭。</li>
-            <li><strong>价格回归靠套利者「接棒」</strong>：AMM 不会主动同步币安或 Coinbase 的外部行情。大单砸偏池价后，只要偏差超过 <code>DEX 费率 + CEX 费率</code> 构成的无套利死区，DEX-CEX 套利者（或尾随 MEV 机器人）就会反向交易，把池价拉回外部锚定价并拿走交易者留下的价差。</li>
+            <li><strong>区分线性均价滑点、二次边际偏离与凸性绝对损耗</strong>：在 Uniswap V2 恒定乘积池（<code>x·y = k</code>）中，令单边储备占比 <code>q = Δy / y</code>，<strong>成交均价恶化率</strong>等于 <code>f/(1-f) + q</code>（随 <code>q</code> 线性上升）；<strong>池内边际价偏离</strong>呈二次增长；而<strong>总资金绝对成交损耗</strong>为 <code>y·q·(f + γ·q)/(1 + γ·q)</code>，随订单规模呈凸性增长（非严格二次函数）。</li>
+            <li><strong>价格回归靠套利者「接棒」</strong>：AMM 不会主动同步币安或 Coinbase 的外部行情。大单砸偏池价后，突破 <code>DEX 费率 + CEX 费率</code> 构成的无套利死区才会出现正毛利空间；只有当预期净利覆盖链上 Gas、区块竞价及其他执行成本后仍有盈余，DEX-CEX 套利者（或尾随 MEV 机器人）才有动力反向交易，把池价拉向外部锚定价。</li>
             <li><strong>看似丰厚的毛套利高度内卷</strong>：以太坊主网 PBS（提议者-构建者分离）架构下，纯链上可见的尾随套利利润通常有 80%–95% 会通过 Gas/Tip 竞价转移给区块构建者与验证者；对普通交易者而言，防损核心是设紧滑点上限、走私密通道或合理拆单（TWAP）。</li>
           </ul>
         </div>
@@ -58,7 +54,7 @@
           成交后池内储备：x₁ = x - Δx，y₁ = y + Δy（0.3% 手续费留在池内，k₁ &gt; k₀）<br />
           成交后池内新边际价：P₁ = y₁ / x₁ = P₀ · (1 + Δy / y) · (1 + γ · Δy / y)
         </div>
-        <p>注意区分两个常被混淆的口径：<strong>价格恶化率</strong> <code>(P_exec - P₀)/P₀</code> 随 <code>Δy/y</code> 线性增长；而<strong>成交后边际价偏离</strong> <code>(P₁ - P₀)/P₀</code> 近似按 <code>(1 + Δy/y)² - 1</code> 平方放大——这就是为什么大单刚刚打穿 10% 单边深度，池面报价就已偏离外部市场超过 21%。</p>
+        <p>注意区分两个常被混淆的口径：<strong>成交均价恶化率</strong> <code>(P_exec - P₀)/P₀</code> 随 <code>Δy/y</code> 线性增长（10% 深度 + 0.3% 费率下为 <code>≈ 10.30%</code>）；而<strong>成交后边际价偏离</strong> <code>(P₁ - P₀)/P₀ = (1 + Δy/y)(1 + γ·Δy/y) - 1</code> 呈二次放大——当 <code>Δy/y = 10%</code> 且 <code>f = 0.3%</code>（<code>γ = 0.997</code>）时，<code>1.1 × 1.0997 - 1 = 20.967%</code>（零费率 <code>γ = 1</code> 时为 <code>21%</code>）。</p>
 
         <h3>② DEX-CEX 最优反向套利闭式解与无套利死区</h3>
         <p>大单成交后，池内报价 <code>P₁</code> 高于外部中心化交易所（CEX）锚定价 <code>P_cex</code>。套利者向池子反向卖出 <code>Δx_a</code> 个基础资产换出 <code>Δy_a</code> 计价资产，同时在 CEX 以含费有效成本 <code>P_eff = P_cex · (1 + c_cex)</code> 买回等量基础资产（库存中性）。最大化毛利润 <code>Π(Δx_a) = Δy_a - P_eff · Δx_a</code> 求导置零，得到唯一闭式最优解：</p>
@@ -280,8 +276,8 @@
     </article>
 
     <footer class="footer">
-      <a href="../index.html">← 返回 Crypto Core Daily 首页</a>
-      <span>DAY 002（早期存档）· 自 DAY 003 起全面聚焦加密底层原理</span>
+      <a href="../index.html">← 返回 Crypto Edge Daily 首页</a>
+      <span>DAY 002 · 每日 09:00 (Asia/Shanghai) 自动投产</span>
     </footer>
   </div>
 
@@ -328,34 +324,43 @@
         const pEff = p0 * (1 + cexFee);
         const thresholdPrice = pEff / gamma;
 
-        let dxArb = 0;
-        let dyArb = 0;
+        let hypotheticalDxArb = 0;
+        let hypotheticalDyArb = 0;
         let grossProfit = 0;
-        let x2 = x1;
-        let y2 = y1;
-        let p2 = p1;
+        let hypotheticalX2 = x1;
+        let hypotheticalY2 = y1;
+        let hypotheticalP2 = p1;
 
         if (gamma * p1 > pEff) {
-          dxArb = (x1 / gamma) * (Math.sqrt((gamma * p1) / pEff) - 1);
-          dyArb = (gamma * dxArb * y1) / (x1 + gamma * dxArb);
-          grossProfit = dyArb - pEff * dxArb;
-          x2 = x1 + dxArb;
-          y2 = y1 - dyArb;
-          p2 = y2 / x2;
+          hypotheticalDxArb = (x1 / gamma) * (Math.sqrt((gamma * p1) / pEff) - 1);
+          hypotheticalDyArb = (gamma * hypotheticalDxArb * y1) / (x1 + gamma * hypotheticalDxArb);
+          grossProfit = hypotheticalDyArb - pEff * hypotheticalDxArb;
+          hypotheticalX2 = x1 + hypotheticalDxArb;
+          hypotheticalY2 = y1 - hypotheticalDyArb;
+          hypotheticalP2 = hypotheticalY2 / hypotheticalX2;
         }
 
         const preTipNet = grossProfit - gas;
-        const builderTip = preTipNet > 0 ? preTipNet * (tipPct / 100) : 0;
-        const searcherNet = preTipNet > 0 ? preTipNet - builderTip : preTipNet;
+        const willExecute = hypotheticalDxArb > 0 && preTipNet > 0;
+        const dxArb = willExecute ? hypotheticalDxArb : 0;
+        const dyArb = willExecute ? hypotheticalDyArb : 0;
+        const x2 = willExecute ? hypotheticalX2 : x1;
+        const y2 = willExecute ? hypotheticalY2 : y1;
+        const p2 = willExecute ? hypotheticalP2 : p1;
+        const builderTip = willExecute ? preTipNet * (tipPct / 100) : 0;
+        const rationalSearcherNet = willExecute ? preTipNet - builderTip : 0;
+        const hypotheticalExecNet = hypotheticalDxArb > 0 ? preTipNet : -gas;
 
         return {
           x0, y0, k0, p0,
           dx, pExec, slipPct, traderValueLoss,
           x1, y1, p1, premPct,
           pEff, thresholdPrice,
-          dxArb, dyArb, grossProfit,
-          x2, y2, p2,
-          preTipNet, builderTip, searcherNet,
+          dxArb, dyArb, hypotheticalDxArb, hypotheticalDyArb, grossProfit,
+          x2, y2, p2, hypotheticalP2,
+          preTipNet, willExecute, builderTip,
+          searcherNet: rationalSearcherNet,
+          hypotheticalExecNet,
           ratio: dy / y0
         };
       }
@@ -438,7 +443,7 @@
         curveCtx.lineWidth = 2;
         curveCtx.beginPath(); curveCtx.moveTo(ax, ay); curveCtx.lineTo(bx, by); curveCtx.stroke();
 
-        if (sim.dxArb > 0) {
+        if (sim.willExecute) {
           curveCtx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
           curveCtx.setLineDash([]);
           curveCtx.lineWidth = 2;
@@ -461,7 +466,7 @@
 
         drawPoint(ax, ay, '#38bdf8', `A 初始 (P₀=${fmtUsd(sim.p0)})`, 18);
         drawPoint(bx, by, '#fb7185', `B 大单砸穿 (P₁=${fmtUsd(sim.p1)})`, -10);
-        if (sim.dxArb > 0) {
+        if (sim.willExecute) {
           drawPoint(cx, cy, '#34d399', `C 套利拉回 (P₂=${fmtUsd(sim.p2)})`, -12);
         }
         curveCtx.restore();
@@ -591,27 +596,37 @@
         el('kpiP1').textContent = fmtUsd(sim.p1, 2);
         el('kpiPrem').textContent = `相对 CEX 溢价 +${sim.premPct.toFixed(2)}%`;
 
-        el('kpiArbSize').textContent = sim.dxArb > 0 ? `${sim.dxArb.toFixed(2)} ETH` : '0 ETH';
-        el('kpiArbUsd').textContent = sim.dxArb > 0 ? `约 ${fmtUsd(sim.dxArb * p0)} 名义对冲` : '未突破无套利死区';
+        el('kpiArbSize').textContent = sim.willExecute
+          ? `${sim.dxArb.toFixed(2)} ETH`
+          : (sim.hypotheticalDxArb > 0 ? '0 ETH（不出手）' : '0 ETH');
+        el('kpiArbUsd').textContent = sim.willExecute
+          ? `约 ${fmtUsd(sim.dxArb * p0)} 名义对冲`
+          : (sim.hypotheticalDxArb > 0
+              ? `假设执行理论最优量 ${sim.hypotheticalDxArb.toFixed(2)} ETH`
+              : '未突破无套利死区');
 
         el('kpiGross').textContent = fmtUsd(sim.grossProfit, 0);
         el('kpiGross').className = 'kpi-num ' + (sim.grossProfit > 0 ? 'num-pos' : '');
-        el('kpiP2').textContent = sim.dxArb > 0 ? `回扫后池价 P₂ ≈ ${fmtUsd(sim.p2, 2)}` : `触发线：>${fmtUsd(sim.thresholdPrice, 2)}`;
+        el('kpiP2').textContent = sim.willExecute
+          ? `回扫后池价 P₂ ≈ ${fmtUsd(sim.p2, 2)}`
+          : (sim.hypotheticalDxArb > 0
+              ? `不执行，池价停留 P₁ = ${fmtUsd(sim.p1, 2)}（假设执行 P₂ ≈ ${fmtUsd(sim.hypotheticalP2, 2)}）`
+              : `触发线：>${fmtUsd(sim.thresholdPrice, 2)}`);
 
-        el('kpiNet').textContent = (sim.searcherNet >= 0 ? '+' : '') + fmtUsd(sim.searcherNet, 0);
-        el('kpiNet').className = 'kpi-num ' + (sim.searcherNet > 0 ? 'num-pos' : 'num-neg');
-        el('kpiTipUsd').textContent = sim.preTipNet > 0
+        el('kpiNet').textContent = sim.willExecute ? ('+' + fmtUsd(sim.searcherNet, 0)) : '$0（不出手）';
+        el('kpiNet').className = 'kpi-num ' + (sim.willExecute ? 'num-pos' : '');
+        el('kpiTipUsd').textContent = sim.willExecute
           ? `Builder 竞价拿走 ${fmtUsd(sim.builderTip, 0)}（Gas ${fmtUsd(gas)}）`
-          : '利润不足以覆盖 Gas 与双边费';
+          : `理性收益 $0（若强行执行假设净利 ${sim.hypotheticalExecNet >= 0 ? '+' : ''}${fmtUsd(sim.hypotheticalExecNet, 2)}）`;
 
         const banner = el('arbBanner');
         const deadbandPct = ((sim.thresholdPrice / p0) - 1) * 100;
-        if (sim.dxArb <= 0) {
+        if (sim.hypotheticalDxArb <= 0) {
           banner.className = 'callout';
           banner.innerHTML = `<strong>落入无套利死区：</strong>大单仅把池价推高至 <strong>+${sim.premPct.toFixed(2)}%</strong>，低于当前双边费率阈值 <strong>+${deadbandPct.toFixed(2)}%</strong>，套利机器人不会出手，池价将停留在小幅偏离状态。`;
-        } else if (sim.preTipNet <= 0) {
+        } else if (!sim.willExecute) {
           banner.className = 'callout callout-warn';
-          banner.innerHTML = `<strong>毛利不足覆盖 Gas：</strong>虽然池价已突破无套利死区，产生毛套利空间 <strong>${fmtUsd(sim.grossProfit, 2)}</strong>，但仍低于链上 Gas 成本 <strong>${fmtUsd(gas)}</strong>，理性的套利者会等待更多噪声单累计后再出手。`;
+          banner.innerHTML = `<strong>毛利不足覆盖 Gas（理性不执行）：</strong>池价已突破无套利死区，假设执行理论最优量 <strong>${sim.hypotheticalDxArb.toFixed(2)} ETH</strong> 仅产生毛利 <strong>${fmtUsd(sim.grossProfit, 2)}</strong>，低于链上 Gas 成本 <strong>${fmtUsd(gas)}</strong>；理性套利者不会出手（实际收益 <strong>$0</strong>），池价维持在 <strong>${fmtUsd(sim.p1, 2)}</strong>。`;
         } else {
           const captureRatio = sim.traderValueLoss > 0 ? (sim.grossProfit / sim.traderValueLoss) * 100 : 0;
           banner.className = sim.slipPct > 5 ? 'callout callout-danger' : 'callout callout-warn';

@@ -3,30 +3,26 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Crypto Core Daily — 每日加密底层原理 · 密码学与区块链内核交互实验室</title>
-  <meta name="description" content="自 DAY 003 起每天自动更新一篇加密货币底层原理与密码学内核交互实验报告，经 Codex Astra High 复核后静态部署。" />
+  <title>Crypto Edge Daily — 每日加密非方向性套利与事件红利 · 底层机制实验室</title>
+  <meta name="description" content="每天自动更新一篇加密非方向性套利、事件红利与底层保本机制实证报告，自 DAY 003 起新增文章推送前须经 Codex Astra High 独立复核并附带浏览器内交互式模拟器。" />
   <link rel="stylesheet" href="assets/style.css" />
 </head>
 <body>
   <div class="container">
     <header class="topbar">
-      <a class="brand" href="index.html"><span class="brand-dot"></span>Crypto Core Daily</a>
+      <a class="brand" href="index.html"><span class="brand-dot"></span>Crypto Edge Daily</a>
       <div class="nav-meta">
-        <span>每日 09:00 (Asia/Shanghai) · Codex Astra High 复核</span>
+        <span>每日 09:00 (Asia/Shanghai) · DAY 003+ 经 Codex 复核</span>
         <a href="https://github.com/xieanbin343-arch/crypto-daily" target="_blank" rel="noopener">GitHub</a>
       </div>
     </header>
 
     <section class="hero">
-      <h1>每日加密底层原理 · 密码学与区块链内核交互实验室</h1>
-      <p>自 <strong>DAY 003</strong> 起全面聚焦密码学基础、Merkle/MPT 状态树、共识容错、EVM 虚拟机、零知识证明与 Rollup 协议内核；每日完成「规范查证 + 原理拆解 + 浏览器交互实验 + Codex Astra High 独立复核」静态部署。早期 DAY 001–002 两篇市场微结构研究已独立归档于页底。</p>
+      <h1>每日加密非方向性套利与事件红利 · 底层机制实验室</h1>
+      <p>不猜涨跌、不画 K 线、不做喊单；专注拆解稳定币脱锚、借贷利率与清算、空投/打新 EV、黑天鹅微结构、MEV 防割、跨链价差与链上防冻防盗底层——每篇讲透「收益来源 + 扣除磨损后的真实净收益 + 翻车边界」。自 DAY 003 起，后续新增文章推送公网前均须通过 Codex Astra High 独立复核（DAY 001–002 为接入复核门禁前的首发两期）。</p>
       <div class="stats-row">
         <div class="stat-card">
-          <div class="stat-label">底层原理已部署</div>
-          <div class="stat-value">0</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">早期历史存档</div>
+          <div class="stat-label">已部署期数</div>
           <div class="stat-value">2</div>
         </div>
         <div class="stat-card">
@@ -34,7 +30,11 @@
           <div class="stat-value">2026-12-20</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">待排期底层主题</div>
+          <div class="stat-label">覆盖主题分类</div>
+          <div class="stat-value">2</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">待排期实战主题</div>
           <div class="stat-value">16</div>
         </div>
       </div>
@@ -43,85 +43,77 @@
     <section>
       <div class="filter-bar">
         <div class="pill-group" id="catPills">
-          <button class="pill active" data-cat="all">全部底层原理 (0)</button>
+          <button class="pill active" data-cat="all">全部 (2)</button><button class="pill" data-cat="DEX与流动性">DEX与流动性 (1)</button><button class="pill" data-cat="衍生品微结构">衍生品微结构 (1)</button>
         </div>
-        <input class="search-input" id="searchInput" type="search" placeholder="搜索密码学、共识、数据结构或标签..." />
+        <input class="search-input" id="searchInput" type="search" placeholder="搜索套利机制、清算、脱锚、MEV 或防冻..." />
       </div>
 
       <div class="post-grid" id="postGrid">
-        <div class="callout"><strong>首期底层原理实验待排期发布（DAY 003 起）</strong>：站点已完成方向切换，将于下次北京时间 09:00 定时任务自动部署首篇加密底层原理交互实验（SHA-256 与 PoW 难度目标），并经 Codex Astra High 独立复核后上线。</div>
-      </div>
-    </section>
-
-    <section class="card" style="margin-top: 28px;">
-      <h2>近期 8 期底层原理预告（队列共 16 期）</h2>
-      <p style="color: var(--muted); font-size: 0.9rem;">每次定时运行按「密码学 → 数据结构 → 状态机与虚拟机 → 共识协议 → 零知识与扩容」依次推进，严禁新增交易或套利主题，推送前必经 Codex Astra High 独立复核。</p>
-      <div class="backlog-list">
-        <div class="backlog-item">
-              <strong>排期 #01 · SHA-256 哈希函数与比特币 PoW 难度目标（Target / Bits）：为什么挖矿只能暴力穷举？</strong>
-              <span>模块：密码学基础 ｜ 拟配实验：浏览器 WebCrypto 实时 SHA-256 雪崩效应比特差异比对器 + 迷你 PoW Nonce 挖矿模拟器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #02 · 椭圆曲线密码学（secp256k1）与 ECDSA 签名验证：点乘单向性与 RFC 6979 确定性随机数规范</strong>
-              <span>模块：密码学基础 ｜ 拟配实验：小素域椭圆曲线点加/倍点可视化 + 公开测试向量签名验签与随机数合规性校验器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #03 · 比特币地址编码演进：Base58Check、Bech32（SegWit）与 Bech32m（Taproot）的字节流水线</strong>
-              <span>模块：数据结构与编码 ｜ 拟配实验：公钥哈希→版本前缀→双 SHA-256 校验和逐字节编码追踪器与单字符篡改检测器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #04 · Merkle Tree 与轻节点 SPV 验证：手机钱包不下载完整账本如何验证一笔交易存在？</strong>
-              <span>模块：数据结构与编码 ｜ 拟配实验：交互式 Merkle 树构建器 + 任意叶子交易 Inclusion Proof 路径生成与逐层重算哈希比对区块头 Merkle Root 演示</span>
-            </div><div class="backlog-item">
-              <strong>排期 #05 · UTXO 模型 vs 账户模型（Account Model）：找零、并行验证与 Nonce 串行防重放的底层取舍</strong>
-              <span>模块：账本与状态机 ｜ 拟配实验：UTXO 输入输出找零构造器 vs 账户模型 Nonce 队列与状态转换对比模拟器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #06 · 以太坊 Merkle Patricia Trie（MPT）与 State Root：Hex-Prefix 编码与四类节点如何锁死全网状态？</strong>
-              <span>模块：数据结构与编码 ｜ 拟配实验：交互式 MPT 键值对插入与 Leaf/Extension/Branch 路径压缩树形可视化</span>
-            </div><div class="backlog-item">
-              <strong>排期 #07 · EVM 栈式虚拟机与 Storage Slot 槽位打包：256-bit 字长、Opcode 与 mapping 寻址底层</strong>
-              <span>模块：虚拟机与执行层 ｜ 拟配实验：迷你 EVM Opcode 栈帧单步执行器 + Solidity 状态变量 Slot 紧打包空间对比器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #08 · HD 分层确定性钱包（BIP-39 / BIP-32 / BIP-44）：熵校验、PBKDF2 与硬化派生的权限隔离边界</strong>
-              <span>模块：密码学基础 ｜ 拟配实验：公开测试熵→校验位→BIP-44 派生路径树形浏览器与硬化/非硬化公钥派生权限隔离演示</span>
-            </div>
-      </div>
-    </section>
-
-    <section class="card" style="margin-top: 24px;">
-      <h2>早期存档（DAY 001–002 · 转型前市场微结构研究）</h2>
-      <p style="color: var(--muted); font-size: 0.9rem;">以下两篇为本站转型前的早期存档，仅保留历史链接与交互模拟器，后续更新不再涵盖交易或套利策略。</p>
-      <div class="post-grid" id="archiveGrid">
-        <a class="post-card" href="posts/2026-12-20-amm-slippage-dex-cex-arbitrage.html" data-cat="早期存档" data-search="恒定乘积 amm（x*y=k）大单滑点与 dex-cex 价格回归套利 早期存档 早期归档：拆解 uniswap v2 恒定乘积公式、大单非线性滑点与 dex-cex 最优反向套利闭式解，并内置双曲线轨迹与 twap 拆单模拟器。 恒定乘积amm 大单滑点 dex-cex套利 lvr twap拆单">
+        <a class="post-card" href="posts/2026-12-20-amm-slippage-dex-cex-arbitrage.html" data-cat="DEX与流动性" data-search="恒定乘积 amm（x*y=k）大单滑点与 dex-cex 价格回归套利 dex与流动性 拆解 uniswap v2 恒定乘积公式、大单均价滑点、二次边际偏离与凸性损耗及 dex-cex 最优反向套利闭式解，复盘链上浅池极端滑点案例，并内置双曲线轨迹与 twap 拆单模拟器。 恒定乘积amm 大单滑点 dex-cex套利 lvr twap拆单">
           <div class="post-meta">
             <span>DAY 002</span>
             <span>·</span>
             <span>2026-12-20</span>
             <span>·</span>
             <span>约 7 分钟</span>
-            <span class="badge badge-amber">早期存档</span>
+            <span class="badge badge-blue">DEX与流动性</span>
             <span class="badge badge-green">交互实验：x*y=k 大单滑点与反向套利推演 + TWAP 拆单权衡器</span>
           </div>
           <h2>恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利</h2>
-          <p>早期归档：拆解 Uniswap V2 恒定乘积公式、大单非线性滑点与 DEX-CEX 最优反向套利闭式解，并内置双曲线轨迹与 TWAP 拆单模拟器。</p>
+          <p>拆解 Uniswap V2 恒定乘积公式、大单均价滑点、二次边际偏离与凸性损耗及 DEX-CEX 最优反向套利闭式解，复盘链上浅池极端滑点案例，并内置双曲线轨迹与 TWAP 拆单模拟器。</p>
           <div class="tag-row"><span class="tag">#恒定乘积AMM</span><span class="tag">#大单滑点</span><span class="tag">#DEX-CEX套利</span><span class="tag">#LVR</span><span class="tag">#TWAP拆单</span></div>
-        </a><a class="post-card" href="posts/2026-12-19-funding-rate-arbitrage.html" data-cat="早期存档" data-search="永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？ 早期存档 早期归档：拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。 资金费率 期现套利 clamp阻尼 爆仓风控">
+        </a><a class="post-card" href="posts/2026-12-19-funding-rate-arbitrage.html" data-cat="衍生品微结构" data-search="永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？ 衍生品微结构 拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。 资金费率 期现套利 clamp阻尼 爆仓风控">
           <div class="post-meta">
             <span>DAY 001</span>
             <span>·</span>
             <span>2026-12-19</span>
             <span>·</span>
             <span>约 6 分钟</span>
-            <span class="badge badge-amber">早期存档</span>
+            <span class="badge badge-blue">衍生品微结构</span>
             <span class="badge badge-green">交互实验：阻尼曲线演示器 + 期现套利收益与强平风控模拟器</span>
           </div>
           <h2>永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？</h2>
-          <p>早期归档：拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。</p>
+          <p>拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。</p>
           <div class="tag-row"><span class="tag">#资金费率</span><span class="tag">#期现套利</span><span class="tag">#Clamp阻尼</span><span class="tag">#爆仓风控</span></div>
         </a>
       </div>
     </section>
 
+    <section class="card" style="margin-top: 28px;">
+      <h2>近期 8 期实战预告（队列共 16 期）</h2>
+      <p style="color: var(--muted); font-size: 0.9rem;">聚焦「底层机制 × 个人净收益提升与保本防割」，拒绝主观猜涨跌与行情喊单；推送前必经 Codex Astra High 独立复核。</p>
+      <div class="backlog-list">
+        <div class="backlog-item">
+              <strong>排期 #01 · Aave V3 健康因子、清算奖励与坏账边界：黑客弃仓下的清算净利与执行竞争边界</strong>
+              <span>模块：借贷与清算 ｜ 拟配实验：抵押率、LTV、清算阈值与清算机器人净收益（扣除 Gas、滑点与竞价成本）模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #02 · 稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界</strong>
+              <span>模块：稳定币与脱锚 ｜ 拟配实验：稳定币偏离基点、赎回周期/费率与资金占用有效年化测算器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #03 · DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬</strong>
+              <span>模块：借贷与清算 ｜ 拟配实验：可调拐点利用率利率曲线 + 存借利差/循环贷净年化与拐点爆仓模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #04 · 新币 Launchpool 与空投积分 EV 测算：扣除借币利息、磨损与机会成本后到底赚不赚？</strong>
+              <span>模块：事件与空投红利 ｜ 拟配实验：投入资金、预期 FDV、空投分配比例与借币对冲成本的期望年化（EV）灵敏度矩阵</span>
+            </div><div class="backlog-item">
+              <strong>排期 #05 · 交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？</strong>
+              <span>模块：事件与黑天鹅微结构 ｜ 拟配实验：跨所价差、借币做空成本、停提币时长与保证金强平盈亏模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #06 · 跨链流式换币（THORChain Streaming Swaps）：大单拆细如何制造跨链池再平衡价差？</strong>
+              <span>模块：跨链与路由 ｜ 拟配实验：单次大单滑点 vs 流式分片滑点与跨链池再平衡收益对比器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #07 · MEV 三明治攻击与尾随套利（Back-run）防割原理：滑点上限与私有 RPC 如何减少可避免的 MEV 损耗？</strong>
+              <span>模块：MEV与防割 ｜ 拟配实验：池深度、滑点容忍度、三明治抽水上限与私有内存池保护适用边界对比模拟器</span>
+            </div><div class="backlog-item">
+              <strong>排期 #08 · 链上污点追踪（Taint Analysis）与冻 U/冻卡防线：FIFO、Poison 与 Haircut 模型如何判定资金风险？</strong>
+              <span>模块：安全与保本底层 ｜ 拟配实验：多跳转账在三种污点传导模型下的污染比例可视化演示器</span>
+            </div>
+      </div>
+    </section>
+
     <footer class="footer">
-      <span>自 DAY 003 起专注密码学与区块链底层原理学习（早期两篇交易研究保留归档）· 不含实盘接口</span>
-      <span>最近构建：2026-12-20 02:46 UTC</span>
+      <span>仅限非方向性底层机制与收益/损耗测算研究 · 不含主观喊单、投资建议与实盘接口</span>
+      <span>最近构建：2026-12-20 03:13 UTC</span>
     </footer>
   </div>
 
@@ -129,7 +121,6 @@
     (function () {
       const pills = Array.from(document.querySelectorAll('#catPills .pill'));
       const cards = Array.from(document.querySelectorAll('#postGrid .post-card'));
-      const archiveCards = Array.from(document.querySelectorAll('#archiveGrid .post-card'));
       const search = document.getElementById('searchInput');
       let currentCat = 'all';
 
@@ -139,10 +130,6 @@
           const matchCat = currentCat === 'all' || card.dataset.cat === currentCat;
           const matchText = !q || (card.dataset.search || '').includes(q);
           card.style.display = (matchCat && matchText) ? 'block' : 'none';
-        });
-        archiveCards.forEach(card => {
-          const matchText = !q || (card.dataset.search || '').includes(q);
-          card.style.display = matchText ? 'block' : 'none';
         });
       }
 

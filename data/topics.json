@@ -1,10 +1,10 @@
 {
   "site": {
-    "title": "Crypto Core Daily",
-    "subtitle": "每日加密底层原理 · 密码学与区块链内核交互实验室",
+    "title": "Crypto Edge Daily",
+    "subtitle": "每日加密非方向性套利与事件红利 · 底层机制实验室",
     "repo": "xieanbin343-arch/crypto-daily",
     "url": "https://xieanbin343-arch.github.io/crypto-daily/",
-    "schedule": "每日 09:00 (Asia/Shanghai) · Codex Astra High 复核"
+    "schedule": "每日 09:00 (Asia/Shanghai) · DAY 003+ 经 Codex 复核"
   },
   "published": [
     {
@@ -12,9 +12,9 @@
       "date": "2026-12-19",
       "slug": "2026-12-19-funding-rate-arbitrage",
       "title": "永续合约资金费率与期现套利：为什么黑天鹅砸盘时费率会深度转负？",
-      "category": "早期存档",
+      "category": "衍生品微结构",
       "tags": ["资金费率", "期现套利", "Clamp阻尼", "爆仓风控"],
-      "summary": "早期归档：拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。",
+      "summary": "拆解币安官方资金费率公式与 ±0.05% 阻尼区间，复盘极端事件中负费率形成机制，并内置可交互的阻尼曲线与期现套利收益/强平模拟器。",
       "simulator": "阻尼曲线演示器 + 期现套利收益与强平风控模拟器",
       "file": "posts/2026-12-19-funding-rate-arbitrage.html",
       "reading_minutes": 6
@@ -24,9 +24,9 @@
       "date": "2026-12-20",
       "slug": "2026-12-20-amm-slippage-dex-cex-arbitrage",
       "title": "恒定乘积 AMM（x*y=k）大单滑点与 DEX-CEX 价格回归套利",
-      "category": "早期存档",
+      "category": "DEX与流动性",
       "tags": ["恒定乘积AMM", "大单滑点", "DEX-CEX套利", "LVR", "TWAP拆单"],
-      "summary": "早期归档：拆解 Uniswap V2 恒定乘积公式、大单非线性滑点与 DEX-CEX 最优反向套利闭式解，并内置双曲线轨迹与 TWAP 拆单模拟器。",
+      "summary": "拆解 Uniswap V2 恒定乘积公式、大单均价滑点、二次边际偏离与凸性损耗及 DEX-CEX 最优反向套利闭式解，复盘链上浅池极端滑点案例，并内置双曲线轨迹与 TWAP 拆单模拟器。",
       "simulator": "x*y=k 大单滑点与反向套利推演 + TWAP 拆单权衡器",
       "file": "posts/2026-12-20-amm-slippage-dex-cex-arbitrage.html",
       "reading_minutes": 7
@@ -34,84 +34,84 @@
   ],
   "backlog": [
     {
-      "topic": "SHA-256 哈希函数与比特币 PoW 难度目标（Target / Bits）：为什么挖矿只能暴力穷举？",
-      "category": "密码学基础",
-      "simulator_idea": "浏览器 WebCrypto 实时 SHA-256 雪崩效应比特差异比对器 + 迷你 PoW Nonce 挖矿模拟器"
+      "topic": "Aave V3 健康因子、清算奖励与坏账边界：黑客弃仓下的清算净利与执行竞争边界",
+      "category": "借贷与清算",
+      "simulator_idea": "抵押率、LTV、清算阈值与清算机器人净收益（扣除 Gas、滑点与竞价成本）模拟器"
     },
     {
-      "topic": "椭圆曲线密码学（secp256k1）与 ECDSA 签名验证：点乘单向性与 RFC 6979 确定性随机数规范",
-      "category": "密码学基础",
-      "simulator_idea": "小素域椭圆曲线点加/倍点可视化 + 公开测试向量签名验签与随机数合规性校验器"
+      "topic": "稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界",
+      "category": "稳定币与脱锚",
+      "simulator_idea": "稳定币偏离基点、赎回周期/费率与资金占用有效年化测算器"
     },
     {
-      "topic": "比特币地址编码演进：Base58Check、Bech32（SegWit）与 Bech32m（Taproot）的字节流水线",
-      "category": "数据结构与编码",
-      "simulator_idea": "公钥哈希→版本前缀→双 SHA-256 校验和逐字节编码追踪器与单字符篡改检测器"
+      "topic": "DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬",
+      "category": "借贷与清算",
+      "simulator_idea": "可调拐点利用率利率曲线 + 存借利差/循环贷净年化与拐点爆仓模拟器"
     },
     {
-      "topic": "Merkle Tree 与轻节点 SPV 验证：手机钱包不下载完整账本如何验证一笔交易存在？",
-      "category": "数据结构与编码",
-      "simulator_idea": "交互式 Merkle 树构建器 + 任意叶子交易 Inclusion Proof 路径生成与逐层重算哈希比对区块头 Merkle Root 演示"
+      "topic": "新币 Launchpool 与空投积分 EV 测算：扣除借币利息、磨损与机会成本后到底赚不赚？",
+      "category": "事件与空投红利",
+      "simulator_idea": "投入资金、预期 FDV、空投分配比例与借币对冲成本的期望年化（EV）灵敏度矩阵"
     },
     {
-      "topic": "UTXO 模型 vs 账户模型（Account Model）：找零、并行验证与 Nonce 串行防重放的底层取舍",
-      "category": "账本与状态机",
-      "simulator_idea": "UTXO 输入输出找零构造器 vs 账户模型 Nonce 队列与状态转换对比模拟器"
+      "topic": "交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？",
+      "category": "事件与黑天鹅微结构",
+      "simulator_idea": "跨所价差、借币做空成本、停提币时长与保证金强平盈亏模拟器"
     },
     {
-      "topic": "以太坊 Merkle Patricia Trie（MPT）与 State Root：Hex-Prefix 编码与四类节点如何锁死全网状态？",
-      "category": "数据结构与编码",
-      "simulator_idea": "交互式 MPT 键值对插入与 Leaf/Extension/Branch 路径压缩树形可视化"
+      "topic": "跨链流式换币（THORChain Streaming Swaps）：大单拆细如何制造跨链池再平衡价差？",
+      "category": "跨链与路由",
+      "simulator_idea": "单次大单滑点 vs 流式分片滑点与跨链池再平衡收益对比器"
     },
     {
-      "topic": "EVM 栈式虚拟机与 Storage Slot 槽位打包：256-bit 字长、Opcode 与 mapping 寻址底层",
-      "category": "虚拟机与执行层",
-      "simulator_idea": "迷你 EVM Opcode 栈帧单步执行器 + Solidity 状态变量 Slot 紧打包空间对比器"
+      "topic": "MEV 三明治攻击与尾随套利（Back-run）防割原理：滑点上限与私有 RPC 如何减少可避免的 MEV 损耗？",
+      "category": "MEV与防割",
+      "simulator_idea": "池深度、滑点容忍度、三明治抽水上限与私有内存池保护适用边界对比模拟器"
     },
     {
-      "topic": "HD 分层确定性钱包（BIP-39 / BIP-32 / BIP-44）：熵校验、PBKDF2 与硬化派生的权限隔离边界",
-      "category": "密码学基础",
-      "simulator_idea": "公开测试熵→校验位→BIP-44 派生路径树形浏览器与硬化/非硬化公钥派生权限隔离演示"
+      "topic": "链上污点追踪（Taint Analysis）与冻 U/冻卡防线：FIFO、Poison 与 Haircut 模型如何判定资金风险？",
+      "category": "安全与保本底层",
+      "simulator_idea": "多跳转账在三种污点传导模型下的污染比例可视化演示器"
     },
     {
-      "topic": "Schnorr 签名与 MuSig2 密钥聚合（BIP-340 / Taproot）：线性签名如何把多签压成单签？",
-      "category": "密码学基础",
-      "simulator_idea": "Schnorr 签名/验签代数步进演示 + MuSig2 Rogue-Key 攻击与系数防御模拟"
+      "topic": "Pendle PT/YT 固定收益拆分底层：以指定计价资产本位锁定固定收益与提前退出的隐含利率风险",
+      "category": "结构性收益底层",
+      "simulator_idea": "PT 折价到期本位锁定 APR、隐含利率变动贴现与提前退出盈亏模拟器"
     },
     {
-      "topic": "拜占庭容错共识（PBFT / Tendermint / HotStuff）：为什么容忍 f 个作恶节点必须满足 n ≥ 3f + 1？",
-      "category": "共识协议",
-      "simulator_idea": "节点数 n 与拜占庭节点 f 法定人数（Quorum）交集与双花阻断可视化模拟器"
+      "topic": "Uniswap V3 集中流动性 LP 真实收益账：手续费年化 vs 无常损失（IL）与 LVR 保本线",
+      "category": "DEX与流动性",
+      "simulator_idea": "价格区间 [Pa, Pb]、波动率、手续费档位与 LP 净盈亏平衡曲线"
     },
     {
-      "topic": "以太坊 PoS（Casper FFG + LMD-GHOST）与 Slashing 罚没：Epoch Finality 与双签/环绕投票判定",
-      "category": "共识协议",
-      "simulator_idea": "Epoch 检查点 2/3 绝对多数 Finality 推演 + 双重投票/环绕投票 Slashing 检测器"
+      "topic": "交割合约期限结构（Contango / Backwardation）与期现基差：基差锁定条件、保证金占用与到期收敛边界",
+      "category": "衍生品微结构",
+      "simulator_idea": "到期天数、交割溢价、双边摩擦与到期收敛本位锁定年化测算器"
     },
     {
-      "topic": "零知识证明底层（zk-SNARK / R1CS / QAP）：程序如何算术化为多项式整除校验？",
-      "category": "零知识证明",
-      "simulator_idea": "算术电路→R1CS 向量矩阵约束→见证（Witness）满足性实时校验实验室"
+      "topic": "闪电贷（Flash Loan）原子套利底层：免自备交易本金的套利为何常被 Gas、Priority Fee 与 Builder 分成吞噬？",
+      "category": "MEV与防割",
+      "simulator_idea": "多池路径价差、闪电贷费率、Gas 与 Builder 竞价抽成临界点计算器"
     },
     {
-      "topic": "KZG 多项式承诺与 EIP-4844 Blob：常数大小证明如何为 Rollup 提供临时数据可用性？",
-      "category": "零知识证明",
-      "simulator_idea": "有限域多项式插值、点值开证明校验与 EIP-4844 Blob 费用/裁剪周期演化器"
+      "topic": "EIP-7702 持久化账户委派与 ERC-20 无限授权防盗：如何排查 0xef0100 委派与分层隔离资金？",
+      "category": "安全与保本底层",
+      "simulator_idea": "授权风险排查模型与热/冷/操作钱包三层资金隔离架构对比器"
     },
     {
-      "topic": "EIP-1559 区块空间反馈控制原理：Base Fee 指数调节机制与 50% 目标 Gas 弹性",
-      "category": "协议与网络层",
-      "simulator_idea": "连续区块 Gas 满载率冲击下的 Base Fee 指数演化曲线与稳态收敛模拟器"
+      "topic": "链上预言机（Chainlink / TWAP）喂价延迟与借贷清算窗口：套利与防被清算的时间差边界",
+      "category": "借贷与清算",
+      "simulator_idea": "偏离阈值、心跳周期、TWAP 滞后误差与清算触发窗口模拟器"
     },
     {
-      "topic": "Rollup 底层架构：状态根提交、交互式欺诈证明（Bisection）vs 有效性证明（Validity Proof）",
-      "category": "扩容与跨链原理",
-      "simulator_idea": "Optimistic Rollup 二分争议博弈 O(log N) 定位单步错误指令交互模拟器"
+      "topic": "多链出入金与稳定币路径损耗核算：L1/L2 Gas、跨链桥滑点与 U 卡汇损全链路优化",
+      "category": "资金效率与损耗",
+      "simulator_idea": "不同资金体量下跨链桥、交易所直提与发卡行汇损的全链路综合损耗比价器"
     },
     {
-      "topic": "账户抽象底层（ERC-4337 与 EIP-7702）：EntryPoint 调用栈与 0xef0100 持久化代码委派机制",
-      "category": "虚拟机与执行层",
-      "simulator_idea": "传统 EOA vs ERC-4337 UserOp vs EIP-7702 持久化委派（含重授权与清零撤销）调用栈对比可视化"
+      "topic": "HD 分层确定性钱包（BIP-32/39/44）与多签隔离：如何用密码学权限边界保护大额套利底仓？",
+      "category": "安全与保本底层",
+      "simulator_idea": "公开测试向量 BIP-44 派生路径隔离、硬化边界与多签门限容灾模拟器"
     }
   ]
 }
