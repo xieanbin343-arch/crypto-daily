@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DAY 003 · Aave V3 健康因子、清算奖励与坏账边界：黑客弃仓下的清算净利与执行竞争边界 — Crypto Edge Daily</title>
+  <meta name="description" content="拆解 Aave V3.3 健康因子、两档平仓因子（0.95 阈值与 $2,000 灰尘规则）、$1,000 残余防灰尘约束、LiquidationLogic.sol 协议抽成与坏账临界公式，核算扣除滑点、闪电贷费率、Gas 与 PBS 竞价后的清算净利，并内置交互式清算分账器与暴跌相变曲线。" />
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Edge Daily</a>
+      <div class="nav-meta">
+        <a href="../index.html">← 返回全部期数</a>
+        <span>DAY 003 · 2026-12-21</span>
+      </div>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <div class="post-meta">
+          <span>DAY 003</span>
+          <span>·</span>
+          <span>2026-12-21</span>
+          <span class="badge badge-blue">借贷与清算</span>
+          <span class="badge badge-green">含 2 个交互模拟器</span>
+        </div>
+        <h1>Aave V3 健康因子、清算奖励与坏账边界：黑客弃仓下的清算净利与执行竞争边界</h1>
+        <p class="article-lead">借贷协议靠超额抵押与外部清算机器人维持偿付能力，但「清算奖励 5%」既不是清算人的真实净利率，也不是坏账在抵押率跌破 100% 后才开始的免死金牌。一旦计入协议抽成、Aave V3.3 残余防灰尘约束、链上变现滑点、预言机滞后与 PBS 区块竞价，在流动性枯竭或黑客弃仓场景下，依赖纯链上变现的边际清算利润会迅速转负，导致普通机器人停手弃单并放大协议坏账敞口。</p>
+      </div>
+
+      <section class="card">
+        <h2>30 秒核心结论</h2>
+        <div class="callout">
+          <ul>
+            <li><strong>收益与损耗从哪来</strong>：当借款人健康因子严格满足 <code>HF &lt; 1.0</code> 时，Aave V3 允许外部清算人按预言机价格代还债务，并折价扣押借款人的抵押品作为清算奖励（<code>liquidationBonus</code>，如 WETH 常见 <code>5%</code>）。协议会先从奖励部分切走 <code>liquidationProtocolFee</code>（如 <code>10%–20%</code>）归入 DAO 国库，剩余才是清算人的毛激励；折价损失由被强平的借款人承担。</li>
+            <li><strong>扣摩擦后的真实净收益怎么算</strong>：单笔清算可分配毛利 = <code>实际合法代还额 × [(1 + b·(1 - φ))·(1 - s_exec) - 1 - f_fl] - Gas</code>。其中 <code>s_exec</code> 为 DEX 变现滑点叠加预言机喂价滞后，<code>f_fl</code> 为闪电贷费率（Aave V3 初始默认值 <code>0.05%</code>）。在以太坊主网公开 MEV-Boost / PBS 竞拍下（下方模拟器以 <code>85%</code> 作为教学竞价假设，高竞争场景下大比例正向毛利会经 Builder Tip 或 OEV 竞拍让渡给区块构建者与协议），普通公开 RPC 节点几乎抢不到单。</li>
+            <li><strong>什么条件下会亏本或形成坏账</strong>：存在两条核心硬边界——① <strong>会计坏账线</strong>：抵押率严格满足 <code>CR = C / D &lt; 1 + b</code>（5% 奖励下低于 <strong>105%</strong>，而非 100%）时，即便零滑点扣光全部抵押品，仍会遗留 <code>D - C/(1+b)</code> 的无抵押协议坏账；② <strong>边际机器人停手线</strong>：当该机器人对应变现路径的损耗 <code>s_exec ≥ 1 - (1 + f_fl)/(1 + b(1 - φ))</code>（WETH 5% 奖励 / 20% 协议抽成下约 <strong>3.80%</strong>）时，每多清算 1 美元即亏损，同口径链上机器人将停手弃单（仅自有 CEX 库存或更低滑点通道的机构仍有余量，直至流动性全面枯竭）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>1. 协议机制与精确公式拆解（<code>aave-v3-origin / LiquidationLogic.sol</code>）</h2>
+        <p>在 Aave V3.3 单抵押/单债务场景下，设借款人当前抵押品预言机估值为 <code>C</code>、总债务为 <code>D</code>、抵押率 <code>CR = C / D</code>，该抵押资产的最大借贷比为 <code>LTV</code>、清算阈值为 <code>LT</code>、清算奖励率为 <code>b</code>（合约万分比存储为 <code>10000 + b</code>，如 5% 奖励记作 <code>10500</code>）、清算协议抽成率为 <code>φ</code>（<code>liquidationProtocolFee</code>）。按 <code>PoolConfigurator.sol</code> 治理约束，合法市场配置须同时满足 <code>LTV ≤ LT</code> 与 <code>LT × (1 + b) ≤ 1</code>。</p>
+
+        <h3>① 健康因子（HF）与 LTV / LT 窄缓冲陷阱</h3>
+        <div class="formula-box">
+          HF = (Σ C_i · LT_i) / D = (C · LT) / D = CR · LT<br />
+          触发清算条件：严格满足 HF &lt; 1.0（HF 恰好等于 1.0 时不可清算）<br />
+          满额借贷（D = C₀ · LTV）时的初始健康因子：HF₀ = LT / LTV
+        </div>
+        <p>以 Aave V3 以太坊核心市场 WETH 常见治理参考参数 <code>LTV = 81%</code>、<code>LT = 84%</code> 为例，若借款人按上限借满（<code>HF₀ ≈ 1.037</code>），抵押品只需跌破约 <code>3.57%</code> 就会滑入 <code>HF &lt; 1.0</code> 触发清算，容错空间极薄。</p>
+
+        <h3>② Aave V3.3 两档平仓因子与 $1,000 残余防灰尘约束</h3>
+        <p>依据 <code>aave-v3-origin</code> v3.3.0 <code>LiquidationLogic.sol</code>，Aave V3.3 同时采用「动态平仓因子」与「残余灰尘校验（<code>MUST_NOT_LEAVE_DUST</code>）」防止不可清算的小额呆账滞留：</p>
+        <div class="formula-box">
+          Close Factor = 50%　　当 0.95 &lt; HF &lt; 1.0，且抵押品估值 C ≥ $2,000 且债务估值 D ≥ $2,000<br />
+          Close Factor = 100%　 当 HF ≤ 0.95（含恰等于 0.95，CLOSE_FACTOR_HF_THRESHOLD），或 C &lt; $2,000 或 D &lt; $2,000（MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD）<br />
+          残余灰尘约束（MIN_LEFTOVER_BASE = $1,000）：若清算后未清空任一侧（残余抵押 &gt; 0 且残余债务 &gt; 0），<br />
+          则残余抵押品与残余债务须同时 ≥ $1,000，否则合约回滚 MUST_NOT_LEAVE_DUST；<br />
+          因此在 50% 档下，单笔最大合法代还额须额外受限于 D_dust_cap = max(0, (C - $1,000) / (1 + b))
+        </div>
+        <p>注意这一常被忽略的实操细节：在 50% 档位（如 <code>C = $2,025</code>、<code>D = $2,000</code>、<code>b = 5%</code>）下，若机器人直接传入 <code>type(uint256).max</code> 试图顶格清偿 50%（<code>$1,000</code> 债务、扣押 <code>$1,050</code> 抵押），剩余抵押 <code>$975 &lt; $1,000</code> 会直接导致交易回滚；合规清算机器人必须把 <code>debtToCover</code> 精准压低至连续模型近似值 <code>($2,025 - $1,000) / 1.05 ≈ $976.19</code> 以下（实盘按代币最小精度向下取整并预留少量利息/喂价余量），才能保证剩余抵押安全停留在 <code>$1,000</code> 以上并成功上链。</p>
+
+        <h3>③ 合约分账、会计坏账线与清算人净利公式</h3>
+        <p>确定单笔最大合法代还上限 <code>D_legal_cap</code> 后，合约按 <code>D_legal_cap · (1 + b)</code> 计算应扣押抵押品；若剩余抵押品 <code>C</code> 不足，则扣押量截断为 <code>C</code> 并反向缩减实际代还债务 <code>D_actual</code>。协议抽成 <code>φ</code> <strong>仅对奖励部分 <code>bonusCollateral</code> 征收</strong>：</p>
+        <div class="formula-box">
+          总扣押抵押品：C_seize = min( C, D_legal_cap · (1 + b) )<br />
+          实际代还债务：D_actual = C_seize / (1 + b)<br />
+          奖励池与协议抽成：Bonus = D_actual · b，　Fee_proto = Bonus · φ<br />
+          清算人到手抵押品（预言机计价）：V_liq = C_seize - Fee_proto = D_actual · [1 + b · (1 - φ)]<br />
+          ── 会计坏账临界：仅当严格满足 C &lt; D · (1 + b) 时，全额扣押抵押品后仍留无抵押坏账 D_bad = D - C / (1 + b) &gt; 0（C = D·(1+b) 时缺口为 0）<br />
+          ── 竞价前可分配毛利：Π_pre = D_actual · { [1 + b · (1 - φ)] · (1 - s_exec) - 1 - f_fl } - Gas<br />
+          ── 边际机器人停手红线（零 Gas 保本损耗）：s* = 1 - (1 + f_fl) / [1 + b · (1 - φ)]<br />
+          ── 理性执行净利：仅当 Π_pre &gt; 0 时该路径出手，Searcher 净利 Net = Π_pre · (1 - β)，Builder/OEV 拿走 Π_pre · β
+        </div>
+        <ul>
+          <li><strong>为什么 105% 抵押率以内就已经产生坏账？</strong>假设 <code>b = 5%</code>、<code>D = $100,000</code>，暴跌后抵押品只剩 <code>C = $102,000</code>（<code>CR = 102%</code>）。清算人扣光全部 <code>$102,000</code> 抵押品，按 <code>1.05</code> 折算仅代还 <code>$102,000 / 1.05 ≈ $97,143</code>，账上立刻留下 <code>$2,857</code> 零抵押坏账（若 <code>C</code> 恰好等于 <code>$105,000</code>，则全部还清且坏账为 <code>$0</code>）。</li>
+          <li><strong>为什么滑点一高，纯链上机器人就会停手？</strong>取 WETH 典型参数 <code>b = 5%</code>、<code>φ = 20%</code>、<code>f_fl = 0.05%</code>，扣除协议抽成后有效奖励为 <code>4.00%</code>，边际保本损耗 <code>s* ≈ 3.80%</code>。只要极端暴跌时预言机滞后叠加链上 DEX 滑点达到或超过 <code>3.80%</code>，依赖该路径的机器人每清 1 美元都在亏本，因此不会提交交易。</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>2. 交互模拟器 ①：Aave V3.3 健康因子、清算分账与机器人净利测算器</h2>
+        <p>选择典型场景或拖动滑块，基于整数基点交叉乘法精确核验 <code>HF = 1.0</code>、<code>HF = 0.95</code>、<code>$2,000</code> 灰尘档、<code>$1,000</code> 残余约束、协议治理合法性（<code>LTV ≤ LT</code> 与 <code>LT·(1+b) ≤ 1</code>）以及扣摩擦后的真实净利与坏账状态。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>快速场景预设（治理参数参考）</span>
+              <span class="control-val" id="valPreset">WETH 主流</span>
+            </div>
+            <select id="inPreset">
+              <option value="weth" selected>WETH 核心池（81% LTV / 84% LT / 5% 奖励 / 20% 抽成）</option>
+              <option value="wbtc">WBTC 封装币（81% LTV / 85% LT / 7.5% 奖励 / 20% 抽成）</option>
+              <option value="whale_abandon">黑客/巨鲸弃仓深水暴跌（65% LTV / 75% LT / 10% 奖励 / 9.5% 损耗）</option>
+              <option value="dust">小额灰尘仓位（$1,500 债务触发 100% 平仓）</option>
+              <option value="custom">自定义手动调节</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>初始抵押品估值 C₀</span>
+              <span class="control-val" id="valCol">$100,000</span>
+            </div>
+            <input type="range" id="inCol" min="500" max="500000" step="500" value="100000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>总借出债务 D</span>
+              <span class="control-val" id="valDebt">$75,000</span>
+            </div>
+            <input type="range" id="inDebt" min="100" max="450000" step="100" value="75000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>抵押品突发下跌幅度</span>
+              <span class="control-val" id="valDrop">15.0%</span>
+            </div>
+            <input type="range" id="inDrop" min="0" max="60" step="0.5" value="15" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>最大借贷比 Max LTV</span>
+              <span class="control-val" id="valLtv">81%</span>
+            </div>
+            <input type="range" id="inLtv" min="50" max="90" step="1" value="81" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>清算阈值 LT</span>
+              <span class="control-val" id="valLt">84%</span>
+            </div>
+            <input type="range" id="inLt" min="55" max="95" step="1" value="84" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>清算奖励率 b（Bonus）</span>
+              <span class="control-val" id="valBonus">5.0%</span>
+            </div>
+            <input type="range" id="inBonus" min="2" max="15" step="0.5" value="5" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>协议抽成 φ（LPF）</span>
+              <span class="control-val" id="valLpf">20%</span>
+            </div>
+            <input type="range" id="inLpf" min="0" max="30" step="2" value="20" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>DEX 滑点 + 预言机滞后 s_exec</span>
+              <span class="control-val" id="valSlip">1.20%</span>
+            </div>
+            <input type="range" id="inSlip" min="0" max="15" step="0.1" value="1.2" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>资金来源 / 闪电贷费率 f_fl</span>
+              <span class="control-val" id="valFlFee">0.05%</span>
+            </div>
+            <select id="inFlFee">
+              <option value="0">0.00%（自有稳定币库存，另含资金占用）</option>
+              <option value="0.0005" selected>0.05%（Aave V3 默认 FLASHLOAN_PREMIUM_TOTAL）</option>
+              <option value="0.0009">0.09%（Aave V2 历史闪电贷费率对照）</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>单笔清算 Gas 费</span>
+              <span class="control-val" id="valGas">$18</span>
+            </div>
+            <input type="range" id="inGas" min="1" max="200" step="1" value="18" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>PBS / OEV 竞价假设分成 β</span>
+              <span class="control-val" id="valTip">85%</span>
+            </div>
+            <input type="range" id="inTip" min="0" max="98" step="1" value="85" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">跌后健康因子 HF</div>
+            <div class="kpi-num num-warn" id="kpiHf">0.952</div>
+            <div class="kpi-sub" id="kpiCr">抵押率 CR 113.3%（跌后抵押 $85,000）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">触发档位与实际合法代还 D_actual</div>
+            <div class="kpi-num" id="kpiDebtRepaid">$37,500</div>
+            <div class="kpi-sub" id="kpiCfReason">50% 平仓（0.95 &lt; HF &lt; 1.0 且非灰尘仓）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label" id="kpiFrictionLabel">协议抽成 + 滑点/闪贷摩擦</div>
+            <div class="kpi-num num-warn" id="kpiFriction">$862</div>
+            <div class="kpi-sub" id="kpiFrictionSub">国库 $375 ｜ 滑点+闪贷 $487</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Searcher 扣竞价后净利 vs Builder</div>
+            <div class="kpi-num num-pos" id="kpiNet">+$149</div>
+            <div class="kpi-sub" id="kpiTipSub">Builder 拿走 $846（Gas $18）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label" id="kpiAfterLabel">清后借款人净权益 / 协议已实现坏账</div>
+            <div class="kpi-num num-warn" id="kpiAfter">$8,125</div>
+            <div class="kpi-sub" id="kpiAfterSub">残余抵押 $45,625 - 残余债务 $37,500（协议坏账 $0）</div>
+          </div>
+        </div>
+
+        <div id="statusBanner" class="callout"></div>
+
+        <div class="canvas-wrap">
+          <canvas id="waterfallCanvas" width="880" height="270"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. 交互模拟器 ②：暴跌相变扫描（0% → 60%）——安全缓冲、全额档与坏账临界</h2>
+        <p>固定上方抵押品初始规模、债务与费率参数，将抵押品跌幅从 <code>0%</code> 扫描至 <code>60%</code>（与上方滑块量程完全一致），同步纳入 <code>$2,000</code> 灰尘触发条件与 <code>$1,000</code> 最低残余要求（由此限制最大合法代还额），定位四条关键临界红线。</p>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">触发清算跌幅（严格 HF &lt; 1.0）</div>
+            <div class="kpi-num num-warn" id="kpiDropLiq">-10.7%</div>
+            <div class="kpi-sub" id="kpiDropLiqSub">初始 HF₀ = 1.120（清线抵押 $89,286）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">100% 满额强平跌幅（HF ≤ 0.95 或灰尘）</div>
+            <div class="kpi-num num-warn" id="kpiDropFull">-15.2%</div>
+            <div class="kpi-sub" id="kpiDropFullSub">跌破 $84,821 触发 100% 清算</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">会计坏账临界跌幅（严格 CR &lt; 1 + b）</div>
+            <div class="kpi-num num-neg" id="kpiDropBad">-21.3%</div>
+            <div class="kpi-sub" id="kpiDropBadSub">抵押品严格跌破 $78,750 才生坏账</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">边际机器人停手滑点红线 s*</div>
+            <div class="kpi-num num-neg" id="kpiStrikeSlip">3.80%</div>
+            <div class="kpi-sub" id="kpiStrikeSub">当前损耗 1.20%（距停手余量 2.60%）</div>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="phaseCanvas" width="880" height="290"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. 真实案例与链上数据口径</h2>
+        <p>清算激励与坏账边界在 2022–2024 年间的多次 DeFi 极端事件中经历了真实压力检验，复盘时须严格区分各统计口径对应的协议、时间窗口与指标定义：</p>
+        <ol>
+          <li><strong>2022 年 11 月 Avi Eisenberg 狙击 Aave V2 CRV 仓位（实际形成协议坏账）</strong>：据 Aave 官方治理复盘（<em>Blameless Post-Mortem: Curve</em>）记录，涉事账户先向 Aave V2 存入约 <strong>$3,890 万 USDC</strong>，随后追加约 <strong>$2,400 万 USDC</strong>（累计约 <strong>$6,300 万</strong> 级别抵押并在后续清算中被消耗），借入大额 CRV 抛售做空；反遭社区逼空推升 CRV 价格触发清算后，因 CRV 链上流动性深度不足、剧烈跳价与滑点穿透清算激励，清算未能完全覆盖债务，最终给 Aave V2 遗留约 <strong>265–270 万枚 CRV（当时约 $160 万–$180 万）</strong>无抵押坏账。2023 年 1 月，Aave 社区通过 <strong>AIP-144</strong> 动用协议资金购回 CRV 完成核销。</li>
+          <li><strong>2023 年 7–9 月 Curve Vyper 漏洞冲击与创始人巨额抵押仓位（情景推演与场外拆弹）</strong>：Curve 多个流动池因 Vyper 编译器重入漏洞遭攻击（按 LlamaRisk 逐池复盘，受影响四池初始被提取金额合计约 <strong>$6,170 万</strong>；Chainalysis 等机构综合估算约 <strong>$7,000 万</strong>，后续经白帽与 MEV 机器人追回大部分资金，净损失显著低于初始提取额），CRV 急跌迫近创始人 Michael Egorov 在 Aave 等协议上的巨额抵押仓位。按当时的链上深度情景推演，由于其抵押 CRV 占流通盘比例极高，一旦滑入链上自动清算，大额抛压极可能把真实变现滑点推过边际清算奖励线并放大坏账风险。最终在风险服务商冻结参数配合下，Egorov 通过场外折价售币手动还债，至 2023 年 9 月底还清 Aave 债务，化解了系统性风险。</li>
+          <li><strong>2024 年 8 月初日元套息交易平仓冲击（区分单协议承压与多协议寡头统计）</strong>：
+            <ul>
+              <li><strong>Aave V3 单协议口径（Chaos Labs 风险复盘）</strong>：截至 <strong>2024 年 8 月 5 日 19:00 UTC</strong>，Aave V3 累计清算抵押品约 <strong>$2.7671 亿</strong>，且未发现新增协议坏账，验证了动态 100% 平仓机制与主流资产流动性的韧性。</li>
+              <li><strong>以太坊多借贷协议执行端口径（Bitquery 专题研究）</strong>：在同期覆盖以太坊多个 DeFi 借贷协议、总计约 <strong>$3.41 亿</strong> 的清算统计样本中，<strong>前 3 名活跃清算机器人</strong> 占约 <strong>54%</strong> 清算份额（该研究聚焦清算份额集中度，未直接估算单个机器人的净盈利）。此后，Aave 治理于 <strong>2024 年 12 月 23 日</strong>发布 Chainlink SVR v1 集成初评提案（Temp Check），并于 <strong>2025 年 3 月 4 日</strong>发起第一阶段激活提案（ARFC），探索将部分清算 OEV 回流协议国库。</li>
+            </ul>
+          </li>
+        </ol>
+        <div class="callout callout-warn">
+          <strong>链上参数实时核验口径</strong>：Aave V3 各资产的 <code>LTV</code>、<code>LT</code>、<code>liquidationBonus</code> 与 <code>liquidationProtocolFee</code> 均随治理提案动态调优。查询实时值时，<code>LTV / LT / liquidationBonus</code> 可通过 <code>AaveProtocolDataProvider.getReserveConfigurationData(asset)</code> 读取，但该函数<strong>不返回协议抽成</strong>，<code>liquidationProtocolFee</code> 须另行调用 <code>AaveProtocolDataProvider.getLiquidationProtocolFee(asset)</code>（或解析 <code>Pool.getConfiguration(asset)</code> 位图）核验。
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>5. 实战翻车暗雷与保本底线清单</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>参与角色 / 暗雷场景</th>
+                <th>底层亏本或被清算机制</th>
+                <th>保本与风控最低底线</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>清算机器人：忽视 PBS 竞价、闪贷费与残余回滚</strong></td>
+                <td>按 5% 账面奖励估算盈利，实际被协议抽走 20% 后仅剩 4%，再扣闪电贷、滑点与高比例竞价分成后净利极薄；在 50% 档位若盲目传入 <code>type(uint256).max</code> 触碰 <code>$1,000</code> 残余限制还会触发 <code>MUST_NOT_LEAVE_DUST</code> 回滚并损耗失败 Gas。</td>
+                <td>使用本地模拟回放与私有 Bundle（仅上链成功支付 Tip），按合约规则计算满足 <code>$1,000</code> 残余约束的 <code>debtToCover</code>，并实时纳入 <code>FLASHLOAN_PREMIUM_TOTAL</code> 与多池实际卖出回款。</td>
+              </tr>
+              <tr>
+                <td><strong>清算机器人：预言机滞后与长尾币流动性真空</strong></td>
+                <td>暴跌时喂价尚未更新，合约按偏高预言机价交付抵押品，实际 DEX 卖出折价突破 <code>s*</code> 停手线导致当场亏本；即使部分拥有 CEX 库存的做市商仍可消化小单，长尾币浅池仍会迅速击穿所有清算人底线。</td>
+                <td>严禁用预言机中间价估算变现收入；须以聚合器真实可成交 <code>amountOut</code> 对照代还债务与费用，净利为负即回滚不发单。</td>
+              </tr>
+              <tr>
+                <td><strong>借款用户：满额 LTV 与高倍循环贷踩穿 0.95</strong></td>
+                <td>按接近 Max LTV 借出（如 81% 对 84% LT），3%–4% 波动即触线；若叠加循环贷，急跌触及 <code>HF ≤ 0.95</code> 即刻解锁 100% 一次性清光，单次硬亏 5%–10% 清算折价罚金。</td>
+                <td>作为经验安全缓冲参考，非同源高度锚定资产（非同币 E-Mode）可尽量维持 <code>HF ≥ 1.6–2.0</code>，并结合模拟器测算极端单日深跌后的补仓或主动减债余地。</td>
+              </tr>
+              <tr>
+                <td><strong>借款用户：小额仓位忽视 $2,000 灰尘规则</strong></td>
+                <td>误以为只要 <code>HF</code> 停在 <code>0.96</code> 最多只清一半，但只要抵押品或债务低于 Aave V3.3 的 <code>$2,000</code> 灰尘阈值，跌破 <code>1.0</code> 就会触发 100% 一次性全清。</td>
+                <td>小额测试仓同样须留足健康因子余量，不要把 50% 部分清算当作兜底缓冲假设。</td>
+              </tr>
+              <tr>
+                <td><strong>存款人（Lender）：高息池背后的坏账传导</strong></td>
+                <td>当长尾抵押品遭遇流动性枯竭并形成超出协议国库/安全模块兜底能力的坏账时，存款人可能面临提现利用率锁死（暂时无法取出）甚至坏账社会化分摊。</td>
+                <td>存息前核查资产是否处于隔离模式（Isolation Mode）、抵押集中度及链上现货深度；异常高息往往对应高尾部坏账风险溢价，切忌只看 APY 追高小池。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>6. 核验来源与模型边界</h2>
+        <ul>
+          <li>Aave V3.3 源码与官方文档：<a href="https://github.com/aave-dao/aave-v3-origin/blob/v3.3.0/src/contracts/protocol/libraries/logic/LiquidationLogic.sol" target="_blank" rel="noopener"><code>aave-v3-origin</code> v3.3.0 <code>LiquidationLogic.sol</code></a>（<code>CLOSE_FACTOR_HF_THRESHOLD = 0.95e18</code> 且仅 <code>healthFactor &gt; 0.95</code> 走半额档、<code>MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD = 2000e8</code>、<code>MIN_LEFTOVER_BASE = 1000e8</code> 与 <code>MUST_NOT_LEAVE_DUST</code> 校验、<code>bonusCollateral</code> 与 <code>liquidationProtocolFee</code> 计算顺序）、<a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/protocol/pool/PoolConfigurator.sol" target="_blank" rel="noopener"><code>PoolConfigurator.sol</code></a>（<code>LTV ≤ LT</code> 与 <code>LT · (1 + b) ≤ 1</code> 配置校验）及 <a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/helpers/AaveProtocolDataProvider.sol" target="_blank" rel="noopener"><code>AaveProtocolDataProvider.sol</code></a>（<code>getReserveConfigurationData</code> 与 <code>getLiquidationProtocolFee</code>）。</li>
+          <li>Aave 闪电贷、治理与历史复盘来源：<a href="https://aave.com/docs/aave-v3/guides/flash-loans" target="_blank" rel="noopener">Aave V3 Flash Loans 文档</a>（<code>FLASHLOAN_PREMIUM_TOTAL</code> 初始默认 <code>0.05%</code>）、<a href="https://governance.aave.com/t/blameless-post-mortem-curve-aug-8-2023/14386" target="_blank" rel="noopener">Aave 官方 <em>Blameless Post-Mortem: Curve</em></a> 与 <a href="https://governance.aave.com/t/arfc-repay-excess-crv-debt-on-ethereum-v2/10955" target="_blank" rel="noopener">ARFC / AIP-144 CRV 坏账核销记录</a>、<a href="https://www.llamarisk.com/research/curve-pool-reentrancy-exploit-postmortem" target="_blank" rel="noopener">LlamaRisk Curve 重入漏洞逐池复盘</a>与 <a href="https://www.chainalysis.com/blog/curve-finance-liquidity-pool-hack/" target="_blank" rel="noopener">Chainalysis 分析</a>、<a href="https://governance.aave.com/t/chaos-labs-risk-report-insights-from-recent-market-events-06-08-24/18554" target="_blank" rel="noopener">Chaos Labs 2024-08-05 风险复盘</a>、<a href="https://www.bitquery.io/investigations/defi-liquidation-bots" target="_blank" rel="noopener">Bitquery 以太坊多借贷协议清算机器人研究</a>，以及 Chainlink SVR 治理提案（<a href="https://governance.aave.com/t/temp-check-aave-chainlink-svr-v1-integration/20378" target="_blank" rel="noopener">2024-12-23 Temp Check</a>、<a href="https://governance.aave.com/t/arfc-aave-chainlink-svr-v1-phase-1-activation/21247" target="_blank" rel="noopener">2025-03-04 Phase 1 Activation ARFC</a>）。</li>
+          <li><strong>模型边界与声明</strong>：本页全部计算在浏览器本地静态完成，不含实盘交易接口、私钥或外部资金操作，不构成投资建议。模拟器作以下简化说明：① 采用单抵押/单债务模型，未展开多资产加权清算阈值与跨币种债务组合；② 已纳入 Aave V3.3 <code>$2,000</code> 灰尘档与 <code>$1,000</code> 最低残余要求，由此限制最大合法代还额（并提示盲目 <code>type(uint256).max</code> 触发回滚的风险），但连续美元模型展示值仍忽略合约内部代币最小单位向下取整及 1e4 / 1e8 / 1e27 定点尾差，实盘须向下取整并预留余量；③ 将 DEX 滑点与预言机喂价滞后合并为统一线性损耗率 <code>s_exec</code>（真实大单滑点呈非线性凸性上升，且不同清算人因 CEX 库存与路由差异拥有不同 <code>s_exec</code>）；④ PBS 竞价比例 <code>β</code>（默认 85%）为教学竞拍假设，非单一公开样本的固定实测值，且未细化 Chainlink SVR 延迟竞拍分成与跨区块复利；⑤ 预设资产参数仅为历史/常见治理参考，以链上 <code>AaveProtocolDataProvider</code> 实时读数为准。</li>
+        </ul>
+      </section>
+    </article>
+
+    <footer class="footer">
+      <a href="../index.html">← 返回 Crypto Edge Daily 首页</a>
+      <span>DAY 003 · 每日 09:00 (Asia/Shanghai) 自动投产 · 经 Codex Astra High 复核</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const el = id => document.getElementById(id);
+
+      const DUST_THRESHOLD_USD = 2000;
+      const MIN_LEFTOVER_USD = 1000;
+      const DUST_THRESHOLD_NUM = 2000n * 10000n;
+      const MIN_LEFTOVER_NUM = 1000n * 10000n;
+      const HF_FULL_CLOSE_THRESHOLD = 0.95;
+      const MAX_SCAN_DROP = 60;
+
+      const PRESETS = {
+        weth: {
+          label: 'WETH 主流',
+          col: 100000, debt: 75000, drop: 15, ltv: 81, lt: 84,
+          bonus: 5, lpf: 20, slip: 1.2, flFee: '0.0005', gas: 18, tip: 85
+        },
+        wbtc: {
+          label: 'WBTC 封装币',
+          col: 150000, debt: 112000, drop: 18, ltv: 81, lt: 85,
+          bonus: 7.5, lpf: 20, slip: 1.8, flFee: '0.0005', gas: 22, tip: 85
+        },
+        whale_abandon: {
+          label: '黑客弃仓深水',
+          col: 200000, debt: 140000, drop: 35, ltv: 65, lt: 75,
+          bonus: 10, lpf: 10, slip: 9.5, flFee: '0.0005', gas: 45, tip: 80
+        },
+        dust: {
+          label: '灰尘小额仓位',
+          col: 2000, debt: 1500, drop: 14, ltv: 81, lt: 84,
+          bonus: 5, lpf: 20, slip: 0.8, flFee: '0.0005', gas: 15, tip: 75
+        }
+      };
+
+      const sliderIds = [
+        'inCol', 'inDebt', 'inDrop', 'inLtv', 'inLt',
+        'inBonus', 'inLpf', 'inSlip', 'inGas', 'inTip'
+      ];
+      const waterfallCanvas = el('waterfallCanvas');
+      const waterfallCtx = waterfallCanvas.getContext('2d');
+      const phaseCanvas = el('phaseCanvas');
+      const phaseCtx = phaseCanvas.getContext('2d');
+
+      function fmtUsd(v, digits = 0) {
+        if (!Number.isFinite(v)) return '$0';
+        const norm = Math.abs(v) < 1e-9 ? 0 : v;
+        const sign = norm < 0 ? '-' : '';
+        return sign + '$' + Math.abs(norm).toLocaleString('en-US', {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits
+        });
+      }
+
+      function fmtSignedUsd(v, digits = 0) {
+        if (!Number.isFinite(v)) return '$0';
+        const autoDigits = (digits === 0 && Math.abs(v) > 1e-9 && Math.abs(v) < 1) ? 2 : digits;
+        const eps = autoDigits === 0 ? 0.5 : Math.pow(10, -autoDigits) / 2;
+        if (Math.abs(v) < eps) return '$0';
+        return (v > 0 ? '+' : '') + fmtUsd(v, autoDigits);
+      }
+
+      function simulateLiquidation(p) {
+        // Exact integer basis points for all boundary checks (immune to IEEE-754 drift)
+        const col0Int = BigInt(Math.max(1, Math.round(p.col0)));
+        const debtInt = BigInt(Math.max(1, Math.round(p.debt)));
+        const dropBps = BigInt(Math.min(9900, Math.max(0, Math.round(p.dropPct * 100))));
+        const keepBps = 10000n - dropBps;
+        const ltvBps = BigInt(Math.min(9900, Math.max(100, Math.round(p.ltvPct * 100))));
+        const ltBps = BigInt(Math.min(9900, Math.max(100, Math.round(p.ltPct * 100))));
+        const bonusBps = BigInt(Math.max(0, Math.round(p.bonusPct * 100)));
+        const lpfBps = BigInt(Math.min(10000, Math.max(0, Math.round(p.lpfPct * 100))));
+        const slipBps = BigInt(Math.min(9900, Math.max(0, Math.round(p.slipPct * 100))));
+        const flBps = BigInt(Math.max(0, Math.round(p.flFee * 10000)));
+
+        const col0 = Number(col0Int);
+        const debt = Number(debtInt);
+        const dropFrac = Number(dropBps) / 10000;
+        const ltv = Number(ltvBps) / 10000;
+        const lt = Number(ltBps) / 10000;
+        const bonus = Number(bonusBps) / 10000;
+        const lpf = Number(lpfBps) / 10000;
+        const slip = Number(slipBps) / 10000;
+        const flFee = Number(flBps) / 10000;
+        const gas = Math.max(0, p.gas);
+        const gasCents = BigInt(Math.round(gas * 100));
+        const tipFrac = Math.min(1, Math.max(0, p.tipPct / 100));
+
+        // colAfter = colAfterNum / 10000
+        const colAfterNum = col0Int * keepBps;
+        const colAfter = Number(colAfterNum) / 10000;
+        const crAfter = colAfter / debt;
+        const hf0 = (col0 * lt) / debt;
+        const hf = (colAfter * lt) / debt;
+
+        // Exact cross-multiplied Aave V3.3 thresholds
+        // HF < 1.0  <=>  colAfterNum * ltBps < debtInt * 10000 * 10000
+        const hfNum = colAfterNum * ltBps;
+        const hfOneDen = debtInt * 100000000n;
+        const liquidatable = hfNum < hfOneDen;
+        const hfExactOne = hfNum === hfOneDen;
+
+        // HF <= 0.95  <=>  colAfterNum * ltBps * 100 <= debtInt * 95 * 100000000
+        const hfLe095 = (hfNum * 100n) <= (hfOneDen * 95n);
+        const hfExact095 = (hfNum * 100n) === (hfOneDen * 95n);
+
+        // Initial HF0 exact comparisons
+        const hf0Num = col0Int * ltBps;
+        const hf0Den = debtInt * 10000n;
+        const initLiquidatable = hf0Num < hf0Den;
+        const initExactOne = hf0Num === hf0Den;
+        const initHfLe095 = (hf0Num * 100n) <= (hf0Den * 95n);
+        const initIsDust = (col0Int < BigInt(DUST_THRESHOLD_USD)) || (debtInt < BigInt(DUST_THRESHOLD_USD));
+        const initAlreadyFull = initLiquidatable && (initHfLe095 || initIsDust);
+
+        // Dust threshold: colAfter < $2,000 OR debt < $2,000
+        const isDustCol = colAfterNum < DUST_THRESHOLD_NUM;
+        const isDustDebt = debtInt < BigInt(DUST_THRESHOLD_USD);
+        const isDust = isDustCol || isDustDebt;
+
+        // PoolConfigurator governance validity: LTV <= LT AND LT * (1 + b) <= 1
+        const ltvInvalid = ltvBps > ltBps;
+        const ltBonusProductBps2 = ltBps * (10000n + bonusBps);
+        const ltBonusInvalid = ltBonusProductBps2 > 100000000n;
+        const initialOverLtv = (debtInt * 10000n) > (col0Int * ltvBps);
+
+        // Marginal bot strike boundary: [1 + b*(1 - phi)] * (1 - s_exec) <= 1 + f_fl
+        const effBonus = bonus * (1 - lpf);
+        const effFactorScaled = 100000000n + bonusBps * (10000n - lpfBps); // / 1e8
+        const isStrike = (effFactorScaled * (10000n - slipBps)) <= ((10000n + flBps) * 100000000n);
+        const rawStrikeSlip = 1 - (1 + flFee) / (1 + effBonus);
+        const strikeSlip = Math.max(0, rawStrikeSlip);
+
+        // Close factor regime
+        let closeFactor = 0;
+        let closeFactorReason = hfExactOne
+          ? 'HF 恰为 1.000（严格 < 1.0 才可清算）'
+          : 'HF ≥ 1.0（健康，不可清算）';
+
+        if (liquidatable) {
+          if (hfLe095 && isDust) {
+            closeFactor = 1.0;
+            closeFactorReason = '100% 平仓（同时满足 HF ≤ 0.95 与 <$2,000 灰尘阈值）';
+          } else if (hfLe095) {
+            closeFactor = 1.0;
+            closeFactorReason = hfExact095
+              ? '100% 平仓（HF 恰为 0.950，Aave V3.3 仅 HF > 0.95 走半额）'
+              : '100% 平仓（HF ≤ 0.95 触发全额清算）';
+          } else if (isDust) {
+            closeFactor = 1.0;
+            closeFactorReason = '100% 平仓（抵押品或债务 < $2,000 灰尘阈值）';
+          } else {
+            closeFactor = 0.5;
+            closeFactorReason = '50% 平仓（0.95 < HF < 1.0 且非灰尘仓）';
+          }
+        }
+
+        // Compute legal maximum debt repayment including Aave V3.3 MIN_LEFTOVER_BASE ($1,000) dust rule
+        const rawDebtCap = closeFactor * debt;
+        let legalDebtCap = rawDebtCap;
+        let dustLeftoverCapped = false;
+        let naiveMaxRevertsDust = false;
+
+        if (liquidatable && closeFactor === 0.5) {
+          // Under 50% close factor, debt >= $2,000 and colAfter >= $2,000 so remainingDebt >= $1,000 always holds.
+          // Check whether seizing rawDebtCap * (1 + b) would leave 0 < remainingCol < $1,000 (MUST_NOT_LEAVE_DUST).
+          // Naive remainingColNum = colAfterNum - debtInt * (10000n + bonusBps) / 2n  (using exact *2 cross-mult)
+          const naiveRemCol2 = colAfterNum * 2n - debtInt * (10000n + bonusBps);
+          if (naiveRemCol2 > 0n && naiveRemCol2 < (MIN_LEFTOVER_NUM * 2n)) {
+            naiveMaxRevertsDust = true;
+            dustLeftoverCapped = true;
+            const maxLegalSeize = Math.max(0, colAfter - MIN_LEFTOVER_USD);
+            legalDebtCap = Math.min(rawDebtCap, maxLegalSeize / (1 + bonus));
+          }
+        }
+
+        // Exact accounting bad debt check: strict colAfter < debt * (1 + b)
+        const badDebtThresholdNum = debtInt * (10000n + bonusBps);
+        const hasAccountingBadDebt = colAfterNum < badDebtThresholdNum;
+        const exactBadDebtEdge = colAfterNum === badDebtThresholdNum;
+        const accountingBadDebt = hasAccountingBadDebt ? (debt - colAfter / (1 + bonus)) : 0;
+
+        // Exact collateral equality / principal shortfall check
+        const colExactEqDebt = colAfterNum === (debtInt * 10000n);
+        const principalShortfall = colAfterNum < (debtInt * 10000n) ? (debt - colAfter) : 0;
+
+        // Actual collateral seized & exact rational debt repaid (debtRepaidNum / debtRepaidDen)
+        const bonusScale = 10000n + bonusBps;
+        const maxSeizeNeeded = legalDebtCap * (1 + bonus);
+        const collateralCapped = liquidatable && (
+          closeFactor === 1.0 ? hasAccountingBadDebt : (maxSeizeNeeded > colAfter)
+        );
+        const collateralSeized = liquidatable
+          ? (collateralCapped ? colAfter : maxSeizeNeeded)
+          : 0;
+
+        let debtRepaidNum = 0n;
+        let debtRepaidDen = 1n;
+        if (liquidatable) {
+          if (collateralCapped) {
+            debtRepaidNum = colAfterNum;
+            debtRepaidDen = bonusScale;
+          } else if (dustLeftoverCapped) {
+            debtRepaidNum = colAfterNum > MIN_LEFTOVER_NUM ? (colAfterNum - MIN_LEFTOVER_NUM) : 0n;
+            debtRepaidDen = bonusScale;
+          } else if (closeFactor === 1.0) {
+            debtRepaidNum = debtInt;
+            debtRepaidDen = 1n;
+          } else {
+            debtRepaidNum = debtInt;
+            debtRepaidDen = 2n;
+          }
+        }
+        const actualDebtRepaid = liquidatable
+          ? Number(debtRepaidNum) / Number(debtRepaidDen)
+          : 0;
+
+        // Exact LiquidationLogic.sol split: protocol fee applies ONLY to bonusCollateral
+        const bonusCollateral = actualDebtRepaid * bonus;
+        const protocolFee = bonusCollateral * lpf;
+        const liqCollateralValue = collateralSeized - protocolFee;
+
+        // Exact BigInt comparison for grossBeforeGas vs gas (eliminating IEEE-754 breakeven false positives!)
+        // marginRate = ([1 + b*(1 - phi)] * (1 - s_exec) - (1 + f_fl)) = marginRateNum / 1e12
+        const marginRateNum = effFactorScaled * (10000n - slipBps) - (10000n + flBps) * 100000000n;
+        const grossScaled = debtRepaidNum * marginRateNum * 100n;
+        const gasScaled = gasCents * debtRepaidDen * 1000000000000n;
+        const preTipPositive = liquidatable && (debtRepaidNum > 0n) && (grossScaled > gasScaled);
+        const preTipExactZero = liquidatable && (debtRepaidNum > 0n) && (grossScaled === gasScaled);
+
+        // Liquidator cashflow display values
+        const realizedProceeds = liqCollateralValue * (1 - slip);
+        const slipCost = liqCollateralValue * slip;
+        const flCost = actualDebtRepaid * flFee;
+        const grossBeforeGas = realizedProceeds - actualDebtRepaid - flCost;
+        const preTipNet = liquidatable
+          ? (preTipExactZero ? 0 : (grossBeforeGas - gas))
+          : 0;
+
+        const willExecute = preTipPositive;
+        const builderTip = willExecute ? preTipNet * tipFrac : 0;
+        const searcherNet = willExecute ? preTipNet - builderTip : 0;
+        const hypotheticalExecNet = liquidatable ? preTipNet : -gas;
+
+        // Post-liquidation state IF executed
+        const remainingColIfExec = collateralCapped ? 0 : Math.max(0, colAfter - collateralSeized);
+        const remainingDebtIfExec = (closeFactor === 1.0 && !collateralCapped)
+          ? 0
+          : Math.max(0, debt - actualDebtRepaid);
+        const realizedBadDebt = (willExecute && collateralCapped && remainingDebtIfExec > 1e-9)
+          ? remainingDebtIfExec
+          : 0;
+        const remainingEquityIfExec = remainingColIfExec - remainingDebtIfExec;
+
+        // Threshold drops from initial C0
+        const dropToLiq = (1 - debt / (col0 * lt)) * 100;
+
+        // Full 100% close factor drop threshold (incorporating HF <= 0.95 AND < $2,000 dust rule!)
+        const dropToHf095 = (1 - (HF_FULL_CLOSE_THRESHOLD * debt) / (col0 * lt)) * 100;
+        const dropToColDust = (1 - DUST_THRESHOLD_USD / col0) * 100;
+        let dropToFull;
+        let fullTriggerType;
+        if (isDustDebt) {
+          dropToFull = dropToLiq;
+          fullTriggerType = 'debt_dust';
+        } else if (dropToColDust < dropToHf095) {
+          dropToFull = Math.max(dropToLiq, dropToColDust);
+          fullTriggerType = dropToColDust <= dropToLiq ? 'col_dust_at_liq' : 'col_dust';
+        } else {
+          dropToFull = Math.max(dropToLiq, dropToHf095);
+          fullTriggerType = 'hf095';
+        }
+
+        // Exact initial bad debt check: strict col0 < debt * (1 + b)
+        const initBadDebtNum = col0Int * 10000n;
+        const initBadDebtDen = debtInt * (10000n + bonusBps);
+        const initHasBadDebt = initBadDebtNum < initBadDebtDen;
+        const initExactBadDebt = initBadDebtNum === initBadDebtDen;
+        const dropToBadDebt = (1 - (debt * (1 + bonus)) / col0) * 100;
+
+        return {
+          col0, debt, colAfter, crAfter, hf0, hf, ltv, lt, bonus, lpf, slip, flFee, gas, tipFrac,
+          effectiveBonus: effBonus, strikeSlip, isStrike,
+          liquidatable, hfExactOne, hfLe095, hfExact095, initLiquidatable, initExactOne, initIsDust, initAlreadyFull,
+          isDust, isDustCol, isDustDebt, closeFactor, closeFactorReason,
+          rawDebtCap, legalDebtCap, dustLeftoverCapped, naiveMaxRevertsDust,
+          collateralCapped, collateralSeized, actualDebtRepaid,
+          bonusCollateral, protocolFee, liqCollateralValue,
+          realizedProceeds, slipCost, flCost, grossBeforeGas, preTipNet, preTipExactZero,
+          willExecute, builderTip, searcherNet, hypotheticalExecNet,
+          remainingColIfExec, remainingDebtIfExec, remainingEquityIfExec,
+          hasAccountingBadDebt, exactBadDebtEdge, accountingBadDebt, realizedBadDebt, principalShortfall, colExactEqDebt,
+          dropToLiq, dropToFull, fullTriggerType, dropToBadDebt,
+          initHasBadDebt, initExactBadDebt,
+          ltvInvalid, ltBonusInvalid, ltBonusProductPct: Number(ltBonusProductBps2) / 1000000,
+          initialOverLtv
+        };
+      }
+
+      function drawWaterfall(sim) {
+        const w = waterfallCanvas.width;
+        const h = waterfallCanvas.height;
+        const pad = { l: 175, r: 110, t: 34, b: 26 };
+        const plotW = w - pad.l - pad.r;
+        const plotH = h - pad.t - pad.b;
+
+        waterfallCtx.clearRect(0, 0, w, h);
+
+        waterfallCtx.fillStyle = '#93a4be';
+        waterfallCtx.font = '12px sans-serif';
+        waterfallCtx.textAlign = 'left';
+
+        if (!sim.liquidatable) {
+          const titleTxt = sim.hfExactOne
+            ? '当前健康因子恰好等于 1.000：合约要求严格 HF < 1.0，清算尚未触发'
+            : '当前健康因子 HF ≥ 1.0：仓位处于安全区间，清算激励拆解尚未触发';
+          waterfallCtx.fillText(titleTxt, 22, 34);
+
+          const maxV = Math.max(sim.colAfter, sim.debt / sim.lt, 1);
+          const bx = 22, by = 78, bw = w - 44, bh = 36;
+          waterfallCtx.fillStyle = '#182134';
+          waterfallCtx.fillRect(bx, by, bw, bh);
+
+          const colW = Math.min(bw, (sim.colAfter / maxV) * bw);
+          waterfallCtx.fillStyle = sim.hfExactOne ? 'rgba(251, 191, 36, 0.72)' : 'rgba(52, 211, 153, 0.72)';
+          waterfallCtx.fillRect(bx, by, colW, bh);
+
+          const liqLineVal = sim.debt / sim.lt;
+          const liqX = bx + Math.min(bw, (liqLineVal / maxV) * bw);
+          waterfallCtx.strokeStyle = '#fb7185';
+          waterfallCtx.lineWidth = 2.5;
+          waterfallCtx.setLineDash([5, 4]);
+          waterfallCtx.beginPath();
+          waterfallCtx.moveTo(liqX, by - 14);
+          waterfallCtx.lineTo(liqX, by + bh + 18);
+          waterfallCtx.stroke();
+          waterfallCtx.setLineDash([]);
+
+          waterfallCtx.fillStyle = '#e6edf7';
+          waterfallCtx.font = 'bold 12px monospace';
+          waterfallCtx.fillText(`当前抵押品估值：${fmtUsd(sim.colAfter)}（HF = ${sim.hf.toFixed(3)}）`, bx + 10, by + 22);
+
+          waterfallCtx.fillStyle = '#fb7185';
+          waterfallCtx.font = '12px sans-serif';
+          const alignRight = liqX > w * 0.65;
+          waterfallCtx.textAlign = alignRight ? 'right' : 'left';
+          waterfallCtx.fillText(`清算红线（HF=1.0 所需抵押）：${fmtUsd(liqLineVal)}`, liqX + (alignRight ? -8 : 8), by + bh + 34);
+
+          waterfallCtx.fillStyle = '#93a4be';
+          waterfallCtx.textAlign = 'left';
+          const cushion = Math.max(0, sim.colAfter - liqLineVal);
+          const cushionMsg = sim.hfExactOne
+            ? '安全缓冲已归零：价格再出现任意微小下跌即严格跌破 HF < 1.0 并触发清算'
+            : `安全缓冲空间：抵押品仍可承受 ${fmtUsd(cushion)}（约 ${((cushion / sim.colAfter) * 100).toFixed(1)}%）的进一步下跌`;
+          waterfallCtx.fillText(cushionMsg, bx, by + bh + 66);
+          return;
+        }
+
+        const headerNote = sim.willExecute
+          ? '单笔合法清算毛奖励池拆解（美元）：毛奖励 → 协议抽成 → 滑点/闪贷 → Gas → Builder → Searcher 净利'
+          : '【假设拆解 · 当前路径理性不执行】若强行执行该笔清算，奖励池已被摩擦成本/滑点完全穿透：';
+        waterfallCtx.fillStyle = sim.willExecute ? '#93a4be' : '#fb7185';
+        waterfallCtx.fillText(headerNote, 20, 22);
+
+        const items = [
+          { label: '名义毛奖励池 (Bonus)', val: sim.bonusCollateral, color: '#38bdf8' },
+          { label: '协议国库抽成 (LPF)', val: -sim.protocolFee, color: '#a78bfa' },
+          { label: '滑点 + 预言机滞后', val: -sim.slipCost, color: '#fb7185' },
+          { label: '闪电贷费 + Gas', val: -(sim.flCost + sim.gas), color: '#fbbf24' },
+          { label: 'Builder / OEV 竞价', val: -sim.builderTip, color: '#f97316' },
+          {
+            label: sim.willExecute ? 'Searcher 扣竞价后净利' : '若强行执行净盈亏',
+            val: sim.willExecute ? sim.searcherNet : sim.hypotheticalExecNet,
+            color: sim.willExecute ? '#34d399' : '#ef4444'
+          }
+        ];
+
+        const maxAbs = Math.max(1, ...items.map(it => Math.abs(it.val)));
+        const rowH = plotH / items.length;
+        const zeroX = pad.l + plotW * 0.42;
+        const posScale = (plotW * 0.55) / maxAbs;
+        const negScale = (plotW * 0.40) / maxAbs;
+
+        waterfallCtx.strokeStyle = '#334155';
+        waterfallCtx.lineWidth = 1.5;
+        waterfallCtx.beginPath();
+        waterfallCtx.moveTo(zeroX, pad.t);
+        waterfallCtx.lineTo(zeroX, h - pad.b);
+        waterfallCtx.stroke();
+
+        items.forEach((it, idx) => {
+          const cy = pad.t + idx * rowH + rowH * 0.5;
+          const barH = Math.min(22, rowH * 0.58);
+
+          waterfallCtx.fillStyle = '#cbd5e1';
+          waterfallCtx.font = '12px sans-serif';
+          waterfallCtx.textAlign = 'right';
+          waterfallCtx.fillText(it.label, pad.l - 12, cy + 4);
+
+          const isPos = it.val >= 0;
+          const barW = Math.max(Math.abs(it.val) > 0.01 ? 2 : 0, Math.abs(it.val) * (isPos ? posScale : negScale));
+          const bx = isPos ? zeroX : zeroX - barW;
+
+          waterfallCtx.fillStyle = it.color;
+          waterfallCtx.fillRect(bx, cy - barH / 2, barW, barH);
+
+          waterfallCtx.fillStyle = it.color;
+          waterfallCtx.font = 'bold 12px monospace';
+          waterfallCtx.textAlign = isPos ? 'left' : 'right';
+          const lblDigits = Math.abs(it.val) > 1e-9 && Math.abs(it.val) < 1 ? 2 : (Math.abs(it.val) < 100 ? 1 : 0);
+          const lbl = (it.val > 1e-9 ? '+' : '') + fmtUsd(it.val, lblDigits);
+          waterfallCtx.fillText(lbl, isPos ? bx + barW + 8 : bx - 8, cy + 4);
+        });
+      }
+
+      function drawPhaseChart(params, curSim) {
+        const w = phaseCanvas.width;
+        const h = phaseCanvas.height;
+        const pad = { l: 78, r: 28, t: 32, b: 42 };
+        const plotW = w - pad.l - pad.r;
+        const plotH = h - pad.t - pad.b;
+
+        phaseCtx.clearRect(0, 0, w, h);
+
+        const maxDrop = MAX_SCAN_DROP;
+        const pts = [];
+        let maxY = 100;
+        for (let i = 0; i <= 120; i++) {
+          const d = (i / 120) * maxDrop;
+          const s = simulateLiquidation({ ...params, dropPct: d });
+          const preTipPos = Math.max(0, s.preTipNet);
+          const badDebt = s.accountingBadDebt;
+          pts.push({ d, preTipPos, searcherNet: s.searcherNet, badDebt });
+          if (preTipPos > maxY) maxY = preTipPos;
+          if (badDebt > maxY) maxY = badDebt;
+        }
+        maxY *= 1.15;
+
+        const xOf = d => pad.l + (d / maxDrop) * plotW;
+        const yOf = v => pad.t + (1 - v / maxY) * plotH;
+
+        // Regime shading aligned with exact Sim 1 rules (including dust rule!)
+        const dLiq = Math.min(maxDrop, Math.max(0, curSim.dropToLiq));
+        const dFull = Math.min(maxDrop, Math.max(dLiq, curSim.dropToFull));
+        const dBad = Math.min(maxDrop, Math.max(dFull, curSim.dropToBadDebt));
+
+        if (dLiq > 0) {
+          phaseCtx.fillStyle = 'rgba(52, 211, 153, 0.06)';
+          phaseCtx.fillRect(xOf(0), pad.t, xOf(dLiq) - xOf(0), plotH);
+        }
+        if (dFull > dLiq) {
+          phaseCtx.fillStyle = 'rgba(251, 191, 36, 0.08)';
+          phaseCtx.fillRect(xOf(dLiq), pad.t, xOf(dFull) - xOf(dLiq), plotH);
+        }
+        if (dBad > dFull) {
+          phaseCtx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+          phaseCtx.fillRect(xOf(dFull), pad.t, xOf(dBad) - xOf(dFull), plotH);
+        }
+        if (maxDrop > dBad) {
+          phaseCtx.fillStyle = 'rgba(251, 113, 133, 0.11)';
+          phaseCtx.fillRect(xOf(dBad), pad.t, xOf(maxDrop) - xOf(dBad), plotH);
+        }
+
+        // Grid
+        phaseCtx.strokeStyle = '#1f2b42';
+        phaseCtx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const yv = (i / 4) * maxY;
+          const py = yOf(yv);
+          phaseCtx.beginPath(); phaseCtx.moveTo(pad.l, py); phaseCtx.lineTo(w - pad.r, py); phaseCtx.stroke();
+          phaseCtx.fillStyle = '#7e91af';
+          phaseCtx.font = '11px monospace';
+          phaseCtx.textAlign = 'right';
+          phaseCtx.fillText(fmtUsd(yv), pad.l - 8, py + 4);
+        }
+        for (let d = 0; d <= maxDrop; d += 10) {
+          const px = xOf(d);
+          phaseCtx.beginPath(); phaseCtx.moveTo(px, pad.t); phaseCtx.lineTo(px, h - pad.b); phaseCtx.stroke();
+          phaseCtx.fillStyle = '#7e91af';
+          phaseCtx.font = '11px monospace';
+          phaseCtx.textAlign = 'center';
+          phaseCtx.fillText(`-${d}%`, px, h - 14);
+        }
+
+        // Curve 1: Positive distributable gross profit max(0, Π_pre) (blue)
+        phaseCtx.strokeStyle = '#38bdf8';
+        phaseCtx.lineWidth = 2.4;
+        phaseCtx.beginPath();
+        pts.forEach((pt, idx) => {
+          const px = xOf(pt.d), py = yOf(pt.preTipPos);
+          if (idx === 0) phaseCtx.moveTo(px, py); else phaseCtx.lineTo(px, py);
+        });
+        phaseCtx.stroke();
+
+        // Curve 2: Searcher net profit after builder tip (green)
+        phaseCtx.strokeStyle = '#34d399';
+        phaseCtx.lineWidth = 2;
+        phaseCtx.beginPath();
+        pts.forEach((pt, idx) => {
+          const px = xOf(pt.d), py = yOf(pt.searcherNet);
+          if (idx === 0) phaseCtx.moveTo(px, py); else phaseCtx.lineTo(px, py);
+        });
+        phaseCtx.stroke();
+
+        // Curve 3: Theoretical accounting bad debt if liquidated (red)
+        phaseCtx.strokeStyle = '#fb7185';
+        phaseCtx.lineWidth = 2.6;
+        phaseCtx.beginPath();
+        pts.forEach((pt, idx) => {
+          const px = xOf(pt.d), py = yOf(pt.badDebt);
+          if (idx === 0) phaseCtx.moveTo(px, py); else phaseCtx.lineTo(px, py);
+        });
+        phaseCtx.stroke();
+
+        function drawMarker(dropVal, color, label, yOff) {
+          if (dropVal < 0 || dropVal > maxDrop) return;
+          const mx = xOf(dropVal);
+          phaseCtx.strokeStyle = color;
+          phaseCtx.lineWidth = 1.5;
+          phaseCtx.setLineDash([4, 4]);
+          phaseCtx.beginPath(); phaseCtx.moveTo(mx, pad.t); phaseCtx.lineTo(mx, h - pad.b); phaseCtx.stroke();
+          phaseCtx.setLineDash([]);
+          phaseCtx.fillStyle = color;
+          phaseCtx.font = 'bold 11px sans-serif';
+          const leftSide = dropVal > maxDrop * 0.72;
+          phaseCtx.textAlign = leftSide ? 'right' : 'left';
+          phaseCtx.fillText(label, mx + (leftSide ? -5 : 5), pad.t + yOff);
+        }
+
+        drawMarker(curSim.dropToLiq, '#fbbf24', `HF=1.0 (-${curSim.dropToLiq.toFixed(1)}%)`, 16);
+        if (Math.abs(curSim.dropToFull - curSim.dropToLiq) > 0.3) {
+          drawMarker(curSim.dropToFull, '#38bdf8', `100%档 (-${curSim.dropToFull.toFixed(1)}%)`, 32);
+        }
+        drawMarker(curSim.dropToBadDebt, '#fb7185', `坏账线 (-${curSim.dropToBadDebt.toFixed(1)}%)`, 48);
+
+        const curDropClamped = Math.min(maxDrop, Math.max(0, params.dropPct));
+        const cx = xOf(curDropClamped);
+        phaseCtx.strokeStyle = '#e6edf7';
+        phaseCtx.lineWidth = 2;
+        phaseCtx.beginPath(); phaseCtx.moveTo(cx, pad.t); phaseCtx.lineTo(cx, h - pad.b); phaseCtx.stroke();
+        phaseCtx.fillStyle = '#e6edf7';
+        phaseCtx.font = 'bold 11px sans-serif';
+        const curLeft = curDropClamped > maxDrop * 0.72;
+        phaseCtx.textAlign = curLeft ? 'right' : 'left';
+        phaseCtx.fillText(`当前跌幅 -${params.dropPct.toFixed(1)}%`, cx + (curLeft ? -6 : 6), h - pad.b - 10);
+
+        phaseCtx.fillStyle = '#93a4be';
+        phaseCtx.font = '11px sans-serif';
+        phaseCtx.textAlign = 'left';
+        phaseCtx.fillText('蓝线：正向可分配毛利 max(0, Π_pre)  ｜  绿线：扣竞价后净利  ｜  红线：假设清光抵押的理论坏账 D_bad', pad.l + 4, pad.t - 12);
+
+        if (curSim.isStrike) {
+          phaseCtx.fillStyle = '#fb7185';
+          phaseCtx.font = 'bold 12px sans-serif';
+          phaseCtx.textAlign = 'left';
+          phaseCtx.fillText(`⚠ 当前损耗 ${params.slipPct.toFixed(2)}% ≥ 停手红线 ${(curSim.strikeSlip * 100).toFixed(2)}%：该路径全区间可分配毛利 = 0，机器人不出手`, pad.l + 10, pad.t + 68);
+        }
+      }
+
+      function applyPreset(key) {
+        const cfg = PRESETS[key];
+        if (!cfg) return;
+        el('inCol').value = cfg.col;
+        el('inDebt').value = cfg.debt;
+        el('inDrop').value = cfg.drop;
+        el('inLtv').value = cfg.ltv;
+        el('inLt').value = cfg.lt;
+        el('inBonus').value = cfg.bonus;
+        el('inLpf').value = cfg.lpf;
+        el('inSlip').value = cfg.slip;
+        el('inFlFee').value = cfg.flFee;
+        el('inGas').value = cfg.gas;
+        el('inTip').value = cfg.tip;
+        el('valPreset').textContent = cfg.label;
+      }
+
+      function readParams() {
+        return {
+          col0: parseFloat(el('inCol').value),
+          debt: parseFloat(el('inDebt').value),
+          dropPct: parseFloat(el('inDrop').value),
+          ltvPct: parseFloat(el('inLtv').value),
+          ltPct: parseFloat(el('inLt').value),
+          bonusPct: parseFloat(el('inBonus').value),
+          lpfPct: parseFloat(el('inLpf').value),
+          slipPct: parseFloat(el('inSlip').value),
+          flFee: parseFloat(el('inFlFee').value),
+          gas: parseFloat(el('inGas').value),
+          tipPct: parseFloat(el('inTip').value)
+        };
+      }
+
+      function updateAll() {
+        const params = readParams();
+
+        el('valCol').textContent = fmtUsd(params.col0);
+        el('valDebt').textContent = fmtUsd(params.debt);
+        el('valDrop').textContent = `${params.dropPct.toFixed(1)}%`;
+        el('valLtv').textContent = `${params.ltvPct.toFixed(0)}%`;
+        el('valLt').textContent = `${params.ltPct.toFixed(0)}%`;
+        el('valBonus').textContent = `${params.bonusPct.toFixed(1)}%`;
+        el('valLpf').textContent = `${params.lpfPct.toFixed(0)}%`;
+        el('valSlip').textContent = `${params.slipPct.toFixed(2)}%`;
+        el('valFlFee').textContent = `${(params.flFee * 100).toFixed(2)}%`;
+        el('valGas').textContent = fmtUsd(params.gas);
+        el('valTip').textContent = `${params.tipPct.toFixed(0)}%`;
+
+        const sim = simulateLiquidation(params);
+
+        // KPI 1: HF
+        el('kpiHf').textContent = sim.hf.toFixed(3);
+        el('kpiHf').className = 'kpi-num ' + (sim.liquidatable ? (sim.hfLe095 ? 'num-neg' : 'num-warn') : 'num-pos');
+        el('kpiCr').textContent = `抵押率 CR ${(sim.crAfter * 100).toFixed(1)}%（跌后抵押 ${fmtUsd(sim.colAfter)}）`;
+
+        // KPI 2: Legal debt repaid
+        const debtFmtDigits = sim.actualDebtRepaid < 1000 && Math.abs(sim.actualDebtRepaid - Math.round(sim.actualDebtRepaid)) > 0.01 ? 2 : 0;
+        el('kpiDebtRepaid').textContent = sim.willExecute
+          ? fmtUsd(sim.actualDebtRepaid, debtFmtDigits)
+          : (sim.liquidatable ? '$0（理性不出手）' : '$0');
+
+        const capTags = [];
+        if (sim.dustLeftoverCapped) capTags.push('受 $1,000 残余限制下调');
+        if (sim.collateralCapped) capTags.push('抵押不足截断');
+        const capSuffix = capTags.length ? ` · ${capTags.join(' · ')}` : '';
+        el('kpiCfReason').textContent = sim.liquidatable
+          ? (sim.willExecute
+              ? `${sim.closeFactorReason}${capSuffix}`
+              : `${sim.closeFactorReason}（理论合法上限 ${fmtUsd(sim.actualDebtRepaid, debtFmtDigits)}）`)
+          : sim.closeFactorReason;
+
+        // KPI 3: Protocol fee + Slippage/Flashloan (distinguish realized vs hypothetical when not executed!)
+        const totalFriction = sim.protocolFee + sim.slipCost + sim.flCost;
+        if (!sim.liquidatable) {
+          el('kpiFrictionLabel').textContent = '协议抽成 + 滑点/闪贷摩擦';
+          el('kpiFriction').textContent = '$0';
+          el('kpiFrictionSub').textContent = '未触发清算，无清算摩擦';
+        } else if (sim.willExecute) {
+          el('kpiFrictionLabel').textContent = '协议抽成 + 滑点/闪贷摩擦';
+          el('kpiFriction').textContent = fmtUsd(totalFriction);
+          el('kpiFrictionSub').textContent = `国库 ${fmtUsd(sim.protocolFee)} ｜ 滑点+闪贷 ${fmtUsd(sim.slipCost + sim.flCost)}`;
+        } else {
+          el('kpiFrictionLabel').textContent = '假设成交摩擦（未执行不发生）';
+          el('kpiFriction').textContent = fmtUsd(totalFriction);
+          el('kpiFrictionSub').textContent = `假设国库 ${fmtUsd(sim.protocolFee)} ｜ 假设滑点+闪贷 ${fmtUsd(sim.slipCost + sim.flCost)}`;
+        }
+
+        // KPI 4: Searcher Net vs Builder Tip
+        el('kpiNet').textContent = sim.willExecute
+          ? fmtSignedUsd(sim.searcherNet)
+          : (sim.liquidatable ? '$0（不出手）' : '$0');
+        el('kpiNet').className = 'kpi-num ' + (sim.willExecute ? 'num-pos' : (sim.liquidatable ? (sim.preTipExactZero ? 'num-warn' : 'num-neg') : ''));
+        const builderDigits = sim.builderTip > 1e-9 && sim.builderTip < 1 ? 2 : 0;
+        el('kpiTipSub').textContent = sim.willExecute
+          ? `Builder 拿走 ${fmtUsd(sim.builderTip, builderDigits)}（Gas ${fmtUsd(sim.gas)}）`
+          : (sim.liquidatable
+              ? (sim.preTipExactZero
+                  ? `恰好保本（若强行执行净利 $0，含 Gas ${fmtUsd(sim.gas)}，无正激励）`
+                  : `若强行执行假设净亏 ${fmtUsd(sim.hypotheticalExecNet, Math.abs(sim.hypotheticalExecNet) < 1 ? 2 : 0)}（含 Gas ${fmtUsd(sim.gas)}）`)
+              : `边际停手滑点红线 s* = ${(sim.strikeSlip * 100).toFixed(2)}%`);
+
+        // KPI 5: Post-liquidation Borrower NET EQUITY / Realized Protocol Bad Debt / Unexecuted Risk
+        if (!sim.liquidatable) {
+          const eq = sim.colAfter - sim.debt;
+          el('kpiAfterLabel').textContent = '当前借款人净权益（未触发清算）';
+          el('kpiAfter').textContent = fmtUsd(eq);
+          el('kpiAfter').className = 'kpi-num ' + (eq >= 0 ? 'num-pos' : 'num-neg');
+          el('kpiAfterSub').textContent = `抵押 ${fmtUsd(sim.colAfter)} - 债务 ${fmtUsd(sim.debt)}（协议已实现坏账 $0）`;
+        } else if (!sim.willExecute) {
+          el('kpiAfterLabel').textContent = '未成交仓位风险（已实现坏账 $0）';
+          if (sim.principalShortfall > 0) {
+            el('kpiAfter').textContent = `本金缺口 ${fmtUsd(sim.principalShortfall)}`;
+            el('kpiAfter').className = 'kpi-num num-neg';
+            el('kpiAfterSub').textContent = `抵押已低于债务本金；若按奖励清光抵押，理论缺口 ${fmtUsd(sim.accountingBadDebt)}`;
+          } else if (sim.hasAccountingBadDebt) {
+            const relCmp = sim.colExactEqDebt ? '抵押 = 债务' : '抵押 > 债务';
+            el('kpiAfter').textContent = '滞留（本金尚足）';
+            el('kpiAfter').className = 'kpi-num num-warn';
+            el('kpiAfterSub').textContent = `当前未覆盖本金 $0（${relCmp}），但若清光抵押理论缺口 ${fmtUsd(sim.accountingBadDebt)}`;
+          } else {
+            el('kpiAfter').textContent = '滞留风险仓';
+            el('kpiAfter').className = 'kpi-num num-warn';
+            el('kpiAfterSub').textContent = `当前未覆盖本金 $0、清光理论缺口 $0；待清债务 ${fmtUsd(sim.debt)} 暴露于继续下跌`;
+          }
+        } else if (sim.realizedBadDebt > 0) {
+          el('kpiAfterLabel').textContent = '本次执行已实现协议坏账';
+          el('kpiAfter').textContent = `坏账 ${fmtUsd(sim.realizedBadDebt)}`;
+          el('kpiAfter').className = 'kpi-num num-neg';
+          el('kpiAfterSub').textContent = `抵押品已归零，协议实际形成无抵押坏账 ${fmtUsd(sim.realizedBadDebt)}`;
+        } else {
+          el('kpiAfterLabel').textContent = '清后借款人净权益（协议坏账 $0）';
+          el('kpiAfter').textContent = fmtUsd(sim.remainingEquityIfExec);
+          el('kpiAfter').className = 'kpi-num ' + (sim.remainingEquityIfExec >= 0 ? 'num-warn' : 'num-neg');
+          el('kpiAfterSub').textContent = `残余抵押 ${fmtUsd(sim.remainingColIfExec)} - 残余债务 ${fmtUsd(sim.remainingDebtIfExec)}（协议坏账 $0）`;
+        }
+
+        // Status banner with exact governance constraint & boundary alerts
+        const banner = el('statusBanner');
+        const notes = [];
+        let hasHardWarning = false;
+
+        if (sim.ltvInvalid) {
+          hasHardWarning = true;
+          notes.push(`<strong>不可配置治理参数告警（LTV &gt; LT）：</strong>当前设定 Max LTV (${params.ltvPct}%) 高于清算阈值 LT (${params.ltPct}%)，违反 <code>PoolConfigurator</code> 要求（允许 <code>LTV ≤ LT</code>）；下方按设定 LT 外推计算。`);
+        }
+        if (sim.ltBonusInvalid) {
+          hasHardWarning = true;
+          notes.push(`<strong>不可配置治理参数告警（LT × (1 + b) &gt; 100%）：</strong>当前 <code>LT × (1 + b) = ${sim.ltBonusProductPct.toFixed(2)}% &gt; 100%</code>，违反 Aave V3 <code>PoolConfigurator</code> 上线硬校验，真实市场无法配置该组合；以下结果仅作数学外推演示。`);
+        }
+        if (!sim.ltvInvalid && sim.initialOverLtv) {
+          notes.push(`<strong>初始超额债务说明：</strong>债务 ${fmtUsd(params.debt)} 高于按 Max LTV (${params.ltvPct}%) 可新借上限 ${fmtUsd(params.col0 * sim.ltv)}（对应利息累积或治理下调 LTV 后的存量仓位）。`);
+        }
+        if (sim.naiveMaxRevertsDust) {
+          notes.push(`<strong>Aave V3.3 残余防灰尘拦截（<code>MUST_NOT_LEAVE_DUST</code>）：</strong>若在 50% 档位盲目传入 <code>type(uint256).max</code> 顶格代还 ${fmtUsd(sim.rawDebtCap)}，扣押后剩余抵押将低于 $1,000 导致合约回滚；模拟器已自动按连续模型最大合法代还近似值 <strong>${fmtUsd(sim.actualDebtRepaid, 2)}</strong>（令残余抵押不低于 $1,000；实盘须按代币最小精度向下取整并预留少量余量）核算收益。`);
+        }
+
+        if (!sim.liquidatable) {
+          banner.className = hasHardWarning ? 'callout callout-danger' : (sim.hfExactOne ? 'callout callout-warn' : 'callout');
+          if (sim.hfExactOne) {
+            notes.push(`<strong>恰好触及临界线（HF = 1.000）：</strong>Aave V3 要求严格 <code>HF &lt; 1.0</code> 才开放清算，当前不可清算；抵押品再出现任意微小下跌即进入清算区间。`);
+          } else {
+            const dropLeft = Math.max(0, (1 - sim.debt / (sim.colAfter * sim.lt)) * 100);
+            notes.push(`<strong>仓位安全（HF = ${sim.hf.toFixed(3)}）：</strong>距离清算红线（严格 HF &lt; 1.0）尚有 <strong>${dropLeft.toFixed(1)}%</strong> 进一步下跌空间；当前清算机器人无法介入。`);
+          }
+        } else if (sim.isStrike) {
+          banner.className = 'callout callout-danger';
+          notes.push(`<strong>高危告警 · 击穿边际机器人停手线：</strong>当前设定路径的变现损耗 <strong>${params.slipPct.toFixed(2)}%</strong> 已达到或超过有效净奖励（${(sim.effectiveBonus * 100).toFixed(2)}%）扣除闪贷后的保本红线 <strong>${(sim.strikeSlip * 100).toFixed(2)}%</strong>。同口径链上机器人将<strong>理性放弃该笔清算（实际盈利 $0）</strong>，若强行执行单笔假设净亏 <strong>${fmtUsd(sim.hypotheticalExecNet)}</strong>；当前未覆盖本金缺口 <strong>${fmtUsd(sim.principalShortfall)}</strong>，若按奖励清光抵押的理论坏账为 <strong>${fmtUsd(sim.accountingBadDebt)}</strong>（实际未成交故已实现协议坏账暂为 $0，仅自有更低滑点通道的机构或待行情变动后介入）。`);
+        } else if (sim.preTipExactZero) {
+          banner.className = hasHardWarning ? 'callout callout-danger' : 'callout callout-warn';
+          notes.push(`<strong>恰好保本临界 · 当前路径理性不出手：</strong>按合法代还额 <strong>${fmtUsd(sim.actualDebtRepaid, debtFmtDigits)}</strong> 计算的 Gas 前毛利恰好等于链上 Gas <strong>${fmtUsd(params.gas)}</strong>（执行净利精确为 <strong>$0</strong>，不满足严格正利润 <code>Π_pre &gt; 0</code> 激励条件）。当前未覆盖本金缺口 <strong>${fmtUsd(sim.principalShortfall)}</strong>，若按奖励清光抵押的理论缺口为 <strong>${fmtUsd(sim.accountingBadDebt)}</strong>，因未成交故已实现协议坏账暂为 <strong>$0</strong>。`);
+        } else if (!sim.willExecute) {
+          banner.className = 'callout callout-danger';
+          notes.push(`<strong>成本倒挂告警 · 当前路径理性不出手：</strong>虽未突破边际滑点红线，但按合法代还额 <strong>${fmtUsd(sim.actualDebtRepaid, debtFmtDigits)}</strong> 计算的 Gas 前毛利 <strong>${fmtUsd(sim.grossBeforeGas, 1)}</strong> 不足覆盖链上 Gas <strong>${fmtUsd(params.gas)}</strong>（若强行执行假设净亏 ${fmtUsd(sim.hypotheticalExecNet, 1)}）；当前未覆盖本金缺口 <strong>${fmtUsd(sim.principalShortfall)}</strong>，已实现协议坏账 $0，仓位将滞留链上等待 Gas 回落或进一步下跌。`);
+        } else if (sim.realizedBadDebt > 0) {
+          banner.className = 'callout callout-danger';
+          notes.push(`<strong>坏账边界击穿告警（本次执行已实现协议坏账 ${fmtUsd(sim.realizedBadDebt)}）：</strong>抵押率 <strong>${(sim.crAfter * 100).toFixed(1)}%</strong> 已严格跌破 <code>1 + b = ${((1 + sim.bonus) * 100).toFixed(1)}%</code>。清算人扣光全部 ${fmtUsd(sim.colAfter)} 抵押品并仅代还 ${fmtUsd(sim.actualDebtRepaid)} 债务（Searcher 扣竞价后净利 <strong>${fmtSignedUsd(sim.searcherNet)}</strong>，Builder 拿走 ${fmtUsd(sim.builderTip, builderDigits)}），协议账面直接形成 <strong>${fmtUsd(sim.realizedBadDebt)}</strong> 无抵押坏账。`);
+        } else {
+          banner.className = (hasHardWarning || sim.hfLe095) ? (hasHardWarning ? 'callout callout-danger' : 'callout callout-warn') : 'callout';
+          const edgeNote = sim.exactBadDebtEdge ? '（抵押品恰好等于 D×(1+b)，清光后协议坏账恰好为 $0）' : '';
+          notes.push(`<strong>可盈利清算窗口开启（${sim.closeFactor * 100}% 档 · 合法代还 ${fmtUsd(sim.actualDebtRepaid, debtFmtDigits)}）：</strong>扣押抵押品 <strong>${fmtUsd(sim.collateralSeized, debtFmtDigits)}</strong>，扣除协议抽成 ${fmtUsd(sim.protocolFee)}、滑点与闪贷 ${fmtUsd(sim.slipCost + sim.flCost)} 及 Gas ${fmtUsd(params.gas)} 后可分配毛利 <strong>${fmtUsd(sim.preTipNet, sim.preTipNet < 1 ? 2 : 0)}</strong>；在 ${params.tipPct}% 竞价分成假设下，Builder 拿走 <strong>${fmtUsd(sim.builderTip, builderDigits)}</strong>，Searcher 实得净利 <strong>${fmtSignedUsd(sim.searcherNet)}</strong>，清后借款人净权益 <strong>${fmtUsd(sim.remainingEquityIfExec)}</strong>${edgeNote}。`);
+        }
+        banner.innerHTML = notes.join('<br />');
+
+        // Simulator 2 threshold KPIs (exact boundary wording + dust-aligned full close factor!)
+        if (sim.initLiquidatable) {
+          el('kpiDropLiq').textContent = '初始已破线';
+        } else if (sim.initExactOne) {
+          el('kpiDropLiq').textContent = '0.0%（恰触线）';
+        } else {
+          el('kpiDropLiq').textContent = `-${sim.dropToLiq.toFixed(1)}%`;
+        }
+        el('kpiDropLiqSub').textContent = `初始 HF₀ = ${sim.hf0.toFixed(3)}（清线抵押 ${fmtUsd(sim.debt / sim.lt)}）`;
+
+        if (sim.initAlreadyFull) {
+          el('kpiDropFull').textContent = '初始已满额';
+        } else if (sim.initExactOne && sim.initIsDust) {
+          el('kpiDropFull').textContent = '0.0%（破 1.0 即满额）';
+        } else {
+          el('kpiDropFull').textContent = `-${Math.max(0, sim.dropToFull).toFixed(1)}%`;
+        }
+        if (sim.fullTriggerType === 'debt_dust') {
+          el('kpiDropFullSub').textContent = '债务 < $2,000 灰尘仓：跌破 HF < 1.0 即 100% 平仓';
+        } else if (sim.fullTriggerType === 'col_dust_at_liq' || sim.fullTriggerType === 'col_dust') {
+          el('kpiDropFullSub').textContent = '抵押跌破 $2,000 灰尘线（早于 HF=0.95）触发 100% 平仓';
+        } else {
+          el('kpiDropFullSub').textContent = `抵押跌至 ${fmtUsd((HF_FULL_CLOSE_THRESHOLD * sim.debt) / sim.lt)}（HF ≤ 0.95）触发 100%`;
+        }
+
+        if (sim.initHasBadDebt) {
+          el('kpiDropBad').textContent = '初始已越理论坏账线';
+        } else if (sim.initExactBadDebt) {
+          el('kpiDropBad').textContent = '0.0%（恰临界）';
+        } else {
+          el('kpiDropBad').textContent = `-${sim.dropToBadDebt.toFixed(1)}%`;
+        }
+        el('kpiDropBadSub').textContent = sim.initHasBadDebt
+          ? `初始抵押已低于 D×(1+b) = ${fmtUsd(sim.debt * (1 + sim.bonus))}（假设清光抵押将留理论缺口）`
+          : `抵押品严格跌破 ${fmtUsd(sim.debt * (1 + sim.bonus))} 才生理论坏账`;
+
+        el('kpiStrikeSlip').textContent = `${(sim.strikeSlip * 100).toFixed(2)}%`;
+        el('kpiStrikeSub').textContent = sim.isStrike
+          ? `当前损耗 ${params.slipPct.toFixed(2)}%（已击穿边际停手线！）`
+          : `当前损耗 ${params.slipPct.toFixed(2)}%（距停手余量 ${((sim.strikeSlip * 100) - params.slipPct).toFixed(2)}%）`;
+
+        drawWaterfall(sim);
+        drawPhaseChart(params, sim);
+      }
+
+      el('inPreset').addEventListener('change', () => {
+        const val = el('inPreset').value;
+        if (val !== 'custom') {
+          applyPreset(val);
+        } else {
+          el('valPreset').textContent = '自定义';
+        }
+        updateAll();
+      });
+
+      sliderIds.forEach(id => {
+        el(id).addEventListener('input', () => {
+          el('inPreset').value = 'custom';
+          el('valPreset').textContent = '自定义';
+          updateAll();
+        });
+      });
+
+      el('inFlFee').addEventListener('change', () => {
+        el('inPreset').value = 'custom';
+        el('valPreset').textContent = '自定义';
+        updateAll();
+      });
+
+      applyPreset('weth');
+      updateAll();
+    })();
+  </script>
+</body>
+</html>

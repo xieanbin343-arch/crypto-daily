@@ -30,14 +30,21 @@
       "simulator": "x*y=k 大单滑点与反向套利推演 + TWAP 拆单权衡器",
       "file": "posts/2026-12-20-amm-slippage-dex-cex-arbitrage.html",
       "reading_minutes": 7
+    },
+    {
+      "id": 3,
+      "date": "2026-12-21",
+      "slug": "2026-12-21-aave-v3-liquidation-health-factor-bad-debt",
+      "title": "Aave V3 健康因子、清算奖励与坏账边界：黑客弃仓下的清算净利与执行竞争边界",
+      "category": "借贷与清算",
+      "tags": ["Aave V3", "健康因子", "清算套利", "坏账边界", "MEV竞价"],
+      "summary": "拆解 Aave V3.3 健康因子、50%/100% 两档平仓因子与 $2,000/$1,000 防灰尘规则、LiquidationLogic.sol 协议抽成与会计坏账/边际机器人停手双红线，复盘 CRV 坏账与 2024 年 8 月高压清算口径，并内置清算分账器与 0%–60% 暴跌相变扫描模拟器。",
+      "simulator": "Aave V3 清算分账与净利测算器 + 暴跌坏账/罢工相变曲线",
+      "file": "posts/2026-12-21-aave-v3-liquidation-health-factor-bad-debt.html",
+      "reading_minutes": 8
     }
   ],
   "backlog": [
-    {
-      "topic": "Aave V3 健康因子、清算奖励与坏账边界：黑客弃仓下的清算净利与执行竞争边界",
-      "category": "借贷与清算",
-      "simulator_idea": "抵押率、LTV、清算阈值与清算机器人净收益（扣除 Gas、滑点与竞价成本）模拟器"
-    },
     {
       "topic": "稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界",
       "category": "稳定币与脱锚",
