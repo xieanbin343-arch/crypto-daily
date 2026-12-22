@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DAY 004 · 稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界 — Crypto Edge Daily</title>
+  <meta name="description" content="拆解常规机构账户与传统美元电汇路径下的 USDT/USDC 一级 1:1 赎回费用规则、Tether $100,000 起赎门槛与 $1,000 阶梯底费拐点、Circle Mint Standard/Express 分级与 MiCA/合作通道例外、以太坊合约黑名单单双向冻结差异，复盘 2022–2023 三次压力事件，并内置精确整数基点校验的一级赎回瀑布图与含尾险 EV 脱锚回归边界模拟器。" />
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Edge Daily</a>
+      <div class="nav-meta">
+        <a href="../index.html">← 返回全部期数</a>
+        <span>DAY 004 · 2026-12-22</span>
+      </div>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <div class="post-meta">
+          <span>DAY 004</span>
+          <span>·</span>
+          <span>2026-12-22</span>
+          <span class="badge badge-blue">稳定币与脱锚</span>
+          <span class="badge badge-green">含 2 个交互模拟器</span>
+        </div>
+        <h1>稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界</h1>
+        <p class="article-lead">法币抵押稳定币向 <code>$1.00</code> 回归的锚定力不是共识信仰，而是合资格主体在一级市场按 <code>1:1</code> 赎回法币的套利闭环。但在常规机构账户与传统美元电汇路径下，Tether 的 <code>$100,000</code> 起赎门槛与 <code>$1,000</code> 最低赎回费会显著抬高中小额交易的保本线；代理行与结算系统非工作日窗口受限、最终未获补偿的储备实质损失与链上黑名单冻结，更决定了「折价买进等回归」究竟是正期望套利，还是踩进永久亏损与资产锁死的陷阱。</p>
+      </div>
+
+      <section class="card">
+        <h2>30 秒核心结论</h2>
+        <div class="callout">
+          <ul>
+            <li><strong>收益与损耗从哪来</strong>：当恐慌抛压或传统银行电汇非工作日窗口受限导致稳定币在二级市场折价（<code>P &lt; $1.00</code>）时，具备发行商一级直连账户的主体在二级市场折价购入稳定币，再按面值 <code>$1.00</code> 向 Tether 或 Circle 赎回美元，赚取 <code>1 - P</code> 的回归差价。损耗来自四处：二级买入滑点与手续费、发行商赎回费、链上转账与银行电汇固定费、以及结算周期 <code>T</code> 天内的资金占用/融资利息。</li>
+            <li><strong>扣摩擦后的真实净收益怎么算</strong>：投入美元本金 <code>K</code>，按二级市价 <code>P = 1 - d/10,000</code> 与买入摩擦率 <code>s_buy</code> 购得面值 <code>Q = K · (1 - s_buy) / P</code>。一级赎回现金净利 <code>Π_cash = Q - Fee_redeem(Q) - Fee_fixed - K</code>，扣 <code>T</code> 天融资成本后超额净利 <code>Π_net = Π_cash - K · r_fund · (T / 365)</code>。须严格区分三个临界点：Tether 官方<strong>最低起赎门槛</strong>为 <code>$100,000</code>、<strong>固定底费/比例费拐点</strong>为 <code>$1,000,000</code>（<code>max($1,000, 0.1% × Q)</code>，在 <code>$100k</code> 处等效 <code>100 bps</code>，在 <code>$500k</code> 处等效 <code>20 bps</code>，跨过 <code>$1M</code> 后稳定为 <code>10 bps</code>），而<strong>实际盈亏平衡脱锚线 <code>d_econ*</code></strong> 取决于本金规模与全链路摩擦之和（并非必须跨过 <code>$1M</code> 才能盈利）。</li>
+            <li><strong>什么条件下会亏本或被冻</strong>：三条硬红线——① <strong>未达起赎门槛或摩擦倒挂</strong>：<code>Q &lt; $100,000</code> 无法向 Tether 提交直连赎回，或脱锚基点 <code>d</code> 低于经济保本线 <code>d_econ*</code> 时强做必亏；② <strong>电汇清算窗口受限与最终未获补偿的储备实质损失</strong>：传统美元电汇受代理行营业时间及 Fedwire 等资金结算系统工作日窗口约束（合资格机构的 24/7 合作通道除外），若发行商储备最终产生无法经外部兜底或自有资本覆盖的真实损失比例 <code>h</code>，按比例损失模型估算的理论回收价值将下移至 <code>1 - h</code>；③ <strong>黑名单冻结与条款延期</strong>：若单次套利净利仅 <code>20–30 bps</code>，只要踩中黑名单冻结的概率超过约 <code>0.20%–0.30%</code>，给定概率模型下的策略期望值立刻转负，且以太坊 USDT 合约允许黑名单地址继续被动收币并由发行商销毁冻结余额。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>1. 一级赎回机制、费用阶梯与合约冻结差异</h2>
+        <p>本文基准模型聚焦<strong>常规机构一级美元账户（Tether.to 直连 / Circle Mint）与传统美元电汇路径</strong>（传统美元电汇受代理行营业时间及 Fedwire 等资金结算系统工作日窗口约束，而 SWIFT 属于金融报文网络而非资金清算系统）。需先说明两类公开例外：① 依据 <a href="https://www.circle.com/legal/mica-redemption-policy" target="_blank" rel="noopener">Circle MiCA 赎回政策第 2.2 节</a>，符合条件的欧洲经济区（EEA）个人可通过专门流程向 Circle France 申请赎回；② 依据 <a href="https://www.circle.com/blog/the-economics-of-usdc-and-why-our-partners-win" target="_blank" rel="noopener">Circle 官方机制说明</a>，部分合资格合作机构可接入具备全天候近实时结算能力的合作通道。除此之外，绝大多数非白名单或非 EEA 个人用户并不拥有常规直连 1:1 美元电汇通道，只能在二级市场或合规交易所间接承接价格回归。</p>
+
+        <h3>① USDT（Tether）与 USDC（Circle Mint）常规美元一级通道对照</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>对比维度</th>
+                <th>USDT（Tether.to 直连账户）</th>
+                <th>USDC（Circle Mint 机构账户）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>常规美元准入对象</strong></td>
+                <td>通过 KYC/合规审查的直连账户（受法域限制；须缴 <code>$150</code> 不可退审核费，可计入首次赎回）</td>
+                <td>常规 Circle Mint 面向通过企业/机构合规审核的商业主体（交易所、做市商、支付机构等；个人例外仅见 EEA MiCA 专门流程或经合规交易所间接兑换）</td>
+              </tr>
+              <tr>
+                <td><strong>单笔起赎门槛</strong></td>
+                <td><strong><code>$100,000</code></strong>（铸造与赎回均适用）</td>
+                <td>按机构账户协议与通道档位执行，无面向全球散户的公开小额美元电汇直连入口</td>
+              </tr>
+              <tr>
+                <td><strong>一级赎回费率</strong></td>
+                <td><strong><code>max($1,000, 0.1% × Q)</code></strong>（铸造费 <code>0.1%</code>；<code>$1,000,000</code> 为底费与比例费拐点，低于 <code>$1M</code> 时等效费率为 <code>$1,000/Q</code>）</td>
+                <td><strong>Standard 档：<code>0%</code>（免费）</strong>；<strong>Express 档：<code>0.05%</code>（5 bps）</strong>，净铸造达标机构可获 25%–100% 费率抵扣（详见官方费率页）</td>
+              </tr>
+              <tr>
+                <td><strong>结算窗口与条款保留</strong></td>
+                <td>逐笔审核与银行电汇清算，受代理行营业时间与结算系统工作日窗口约束；按 <a href="https://tether.to/en/legal/" target="_blank" rel="noopener">Tether 现行服务条款（2026-02-26 更新）</a>第 4 节赎回法币付至本人指定银行账户，第 6 节保留延期或暂停服务权利</td>
+                <td>Standard 按官方说明涉及数个工作日内处理并叠加银行清算窗口（官方正文与表格时限口径略有差异，以实时协议为准）；Express 近即时处理，传统美元电汇受代理行及 <a href="https://www.frbservices.org/resources/financial-services/wires/fedwire-funds-service-national-settlement-service-operating-hours/" target="_blank" rel="noopener">Fedwire 工作日营业窗口</a>（下一工作日通常于前一自然日美东时间 21:00 开启）约束，但合资格伙伴通道可支持 24/7 近实时结算</td>
+              </tr>
+              <tr>
+                <td><strong>以太坊主网合约地址</strong></td>
+                <td><code>0xdAC17F958D2ee523a2206206994597C13D831ec7</code>（<code>TetherToken</code>）</td>
+                <td><code>0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48</code>（代理合约，遵循 <code>FiatToken</code> / <code>Blacklistable</code> 接口）</td>
+              </tr>
+              <tr>
+                <td><strong>黑名单冻结行为差异</strong></td>
+                <td><code>transfer</code> 仅检 <code>!isBlackListed[msg.sender]</code>，<code>transferFrom</code> 仅检 <code>!isBlackListed[_from]</code>；<strong>不拦截接收方 <code>_to</code></strong>（误转入会被锁死），且 owner 含 <code>destroyBlackFunds</code> 可直接销毁冻结余额</td>
+                <td><code>Blacklistable</code> 通过 <code>notBlacklisted</code> 在 <code>transfer</code> 双向校验 <code>msg.sender</code> 与 <code>to</code>（<code>transferFrom</code> 校验三方），<strong>收付双向拦截</strong>；标准接口冻结资金而不暴露 <code>destroyBlackFunds</code> 销毁函数</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>② 净收益拆解、Tether 三临界点与三线保本脱锚公式</h3>
+        <p>设投入美元本金为 <code>K</code>，二级市场脱锚基点为 <code>d</code>（买入报价 <code>P_mkt = 1 - d / 10,000</code>），二级买入执行摩擦（交易手续费 + 订单簿/AMM 滑点）为 <code>s_buy</code>，链上 Gas 与收款行/中转行固定电汇费合计 <code>Fee_fixed</code>，完整资金占用周期为 <code>T</code> 天（含一级处理与银行电汇到账），资金机会/融资年化成本为 <code>r_fund</code>：</p>
+        <div class="formula-box">
+          二级理论可购面值：Q_mid = K / P_mkt，　折价毛差价：Spread_gross = Q_mid - K<br />
+          扣除二级摩擦后实际到手稳定币面值：Q = Q_mid · (1 - s_buy) = K · (1 - s_buy) / P_mkt<br />
+          一级赎回费（模拟器使用 BigInt 整数基点交叉乘法校验 Q ≥ $100,000 与 Q ≥ $1,000,000，消除浮点漂移）：<br />
+          &nbsp;&nbsp;• Tether 直连（须 Q ≥ $100,000）：max($1,000, 0.001 · Q)　（$1,000,000 为底费/比例费拐点，非盈利下限）<br />
+          &nbsp;&nbsp;• Circle Mint Standard：0；　Circle Mint Express：0.0005 · Q<br />
+          赎回现金净利（扣融资前）：Π_cash = Q - Fee_redeem(Q) - Fee_fixed - K<br />
+          T 天资金占用成本：Cost_fund = K · r_fund · (T / 365)<br />
+          扣融资后超额净利：Π_net = Π_cash - Cost_fund = Spread_gross - Loss_buy - Fee_redeem - Fee_fixed - Cost_fund<br />
+          单次超额收益率与折合年化（单次非复利效率指标）：ROI_net = Π_net / K，　APR_excess = ROI_net · (365 / T)<br />
+          ── 严格区分三条脱锚临界线（记 K_req = K + Fee_fixed + Cost_fund）：<br />
+          &nbsp;&nbsp;1. 最低起赎脱锚线 d_min（仅使 Q ≥ $100,000 可提交赎回，不保证盈利）：Tether 下 d_min = max(0, 1 - K·(1 - s_buy)/$100,000) × 10,000；其余通道为 0<br />
+          &nbsp;&nbsp;2. 纯经济保本线 d_econ（仅令 Π_net = 0）：Tether 下若 K_req ≤ $999,000 则 Q_econ = K_req + $1,000，否则 K_req / 0.999；纯比例通道为 K_req / (1 - f_r)，对应 d_econ = max(0, 1 - K·(1 - s_buy)/Q_econ) × 10,000<br />
+          &nbsp;&nbsp;3. 可执行保本线 d_exec（同时满足可提交赎回且 Π_net ≥ 0）：d_exec = max(d_min, d_econ)
+        </div>
+
+        <h3>③ 含最终储备损失与黑名单冻结尾险的三态期望值（EV）模型</h3>
+        <p>稳定币脱锚绝非零风险套利。记 <code>p_impair</code> 为最终发生<strong>未获外部兜底或发行商自有资本补偿的实质储备损失</strong>的概率、<code>h</code> 为该情景下的最终净损失比例（每枚稳定币按比例损失模型估算的理论回收价值为 <code>1 - h</code> 美元；注意这不同于单一银行临时存款敞口占比），<code>p_freeze</code> 为购入资金因污点/制裁关联触发黑名单冻结或合规拦截（最坏情形本金全额锁死、回收为 <code>0</code>）的概率，正常 1:1 兑付概率为 <code>p_norm = 1 - p_impair - p_freeze</code>：</p>
+        <div class="formula-box">
+          三态单次期望超额净利：EV = p_norm · Π_net + p_impair · Π_impair + p_freeze · (-K - Cost_fund)<br />
+          其中减值情景净利（回收现金下限为 0）：Π_impair(h) = max(0, Q · (1 - h) - Fee_redeem(Q) - Fee_fixed) - K - Cost_fund<br />
+          ── 容忍上限适用前提与公式：<br />
+          &nbsp;&nbsp;• 若正常净利 Π_net ≤ 0，则不存在非负容忍区间（p_freeze_max = 0，h_max = 0）；<br />
+          &nbsp;&nbsp;• 零减值下的黑名单冻结容忍上限（Π_net &gt; 0 时令 EV = 0）：p_freeze_max = Π_net / (Π_net + K + Cost_fund)；<br />
+          &nbsp;&nbsp;• 零冻结下的最大可容忍储备损失 h_max（仅当 p_impair &gt; 0 且 Π_net &gt; 0 时有定义；p_impair = 0 时不计算临界损失线）：<br />
+          &nbsp;&nbsp;&nbsp;&nbsp;先算 100% 全损时的零冻结期望值 EV_full = (1 - p_impair) · Π_net + p_impair · (-K - Cost_fund)；<br />
+          &nbsp;&nbsp;&nbsp;&nbsp;若 EV_full ≥ 0，即使储备 100% 全损该组合仍保持非负 EV（h_max = 100%）；否则线性段唯一解为 h_max = Π_net / (p_impair · Q)
+        </div>
+        <p>这一公式揭示了稳定币套利的本质不对称性：当单次正常净收益率只有 <code>0.20%–0.30%</code> 时，<code>p_freeze_max</code> 同样只有约 <code>0.20%–0.30%</code>——<strong>单次无差别低价扫货踩中一次黑名单，就足以抹平 300–500 次成功套利的全部净利</strong>。</p>
+      </section>
+
+      <section class="card">
+        <h2>2. 交互模拟器 ①：USDT/USDC 一级赎回摩擦、门槛与有效年化测算器</h2>
+        <p>切换典型场景或拖动滑块，基于 BigInt 整数基点交叉乘法精确核验 Tether <code>$100,000</code> 起赎门槛、<code>$1,000,000</code> 底费拐点、最低起赎线 <code>d_min</code> 与可执行保本线 <code>d_exec</code> 的分离，以及「正收益 / 恰好保本 / 摩擦倒挂」统一三态判定。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>快速场景预设</span>
+              <span class="control-val" id="valPreset">USDC Express</span>
+            </div>
+            <select id="inPreset">
+              <option value="usdc_express" selected>USDC Circle Express 轻度脱锚（$500k / 35 bps / 1 天）</option>
+              <option value="tether_mid">USDT $500k 轻度脱锚反例（未达 $1M 拐点但仍净赚 +$433）</option>
+              <option value="tether_large">USDT 大额一级赎回（$1.5M 跨过 $1M 拐点 / 40 bps）</option>
+              <option value="tether_floor_trap">USDT $200k 轻度脱锚（$1,000 固定底费倒挂反例）</option>
+              <option value="svb_weekend">2023-03 SVB 历史价格情景 + 教学参数（Circle Standard / 1200 bps / 3 天）</option>
+              <option value="tether_below_min">边界反例：USDT $50k（未达 $100,000 起赎门槛）</option>
+              <option value="custom">自定义手动调节</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>一级赎回通道（常规机构美元路径）</span>
+              <span class="control-val" id="valChannel">Circle Express</span>
+            </div>
+            <select id="inChannel">
+              <option value="usdc_express" selected>Circle Mint Express（0.05% / 机构快速）</option>
+              <option value="usdc_standard">Circle Mint Standard（0.00% / 机构标准）</option>
+              <option value="tether">Tether 直连（max($1,000, 0.1%) / 起赎 $100k）</option>
+              <option value="custom_bps">自定义比例通道（可调赎回费率）</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>投入美元本金 K</span>
+              <span class="control-val" id="valCapital">$500,000</span>
+            </div>
+            <input type="range" id="inCapital" min="20000" max="3000000" step="10000" value="500000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>二级市场脱锚幅度 d（买价）</span>
+              <span class="control-val" id="valDepeg">35 bps ($0.9965)</span>
+            </div>
+            <input type="range" id="inDepeg" min="0" max="1500" step="5" value="35" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>二级买入滑点 + 交易费 s_buy</span>
+              <span class="control-val" id="valSlip">6 bps</span>
+            </div>
+            <input type="range" id="inSlip" min="0" max="200" step="1" value="6" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>自定义通道赎回费率（仅自定义生效）</span>
+              <span class="control-val" id="valCustomFee">15 bps（未启用）</span>
+            </div>
+            <input type="range" id="inCustomFee" min="0" max="150" step="1" value="15" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>结算与银行到账占用周期 T</span>
+              <span class="control-val" id="valDays">1.0 天</span>
+            </div>
+            <input type="range" id="inDays" min="0.5" max="14" step="0.5" value="1" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>链上 Gas + 收款行电汇固定费</span>
+              <span class="control-val" id="valFixed">$25</span>
+            </div>
+            <input type="range" id="inFixed" min="0" max="500" step="5" value="25" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>美元融资 / 无风险机会成本 r_fund</span>
+              <span class="control-val" id="valRate">4.5%</span>
+            </div>
+            <input type="range" id="inRate" min="0" max="20" step="0.5" value="4.5" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">二级到手稳定币面值 Q</div>
+            <div class="kpi-num" id="kpiQty">$501,455</div>
+            <div class="kpi-sub" id="kpiQtySub">报价 $0.9965 ｜ 折价毛差价 +$1,756</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">全链路总摩擦（含融资成本）</div>
+            <div class="kpi-num num-warn" id="kpiFriction">$638</div>
+            <div class="kpi-sub" id="kpiFrictionSub">等效 12.8 bps（赎回费 $251 / 5.0 bps ｜ 滑点 $301）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">扣融资后单次超额净利 Π_net</div>
+            <div class="kpi-num num-pos" id="kpiNet">+$1,118</div>
+            <div class="kpi-sub" id="kpiCashSub">现金净利 +$1,179（1.0 天融资成本 $61.64）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">单次净收益 / 折合超额年化（非复利）</div>
+            <div class="kpi-num num-pos" id="kpiApr">+81.6%</div>
+            <div class="kpi-sub" id="kpiRoiSub">单次 +0.224% ｜ 仅反映 1.0 天资金效率（非复利）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label" id="kpiBreakevenLabel">当前通道可执行保本线 d_exec</div>
+            <div class="kpi-num num-pos" id="kpiBreakeven">12.7 bps</div>
+            <div class="kpi-sub" id="kpiBreakevenSub">保本价 $0.9987 ｜ 高于保本 +22.3 bps</div>
+          </div>
+        </div>
+
+        <div id="statusBanner" class="callout"></div>
+
+        <div class="canvas-wrap">
+          <canvas id="waterfallCanvas" width="880" height="275"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. 交互模拟器 ②：含最终储备损失与黑名单冻结尾险的脱锚回归边界（0 → 1,500 bps）</h2>
+        <p>承接上方通道、本金、滑点、周期与费率参数，叠加<strong>最终未获补偿储备损失（假设性压力情景）</strong>与<strong>链上黑名单冻结</strong>两类不对称尾险，扫描脱锚幅度 <code>0 → 1,500 bps</code>（对应市价 <code>$1.0000 → $0.8500</code>），对比「账面无尾险净收益」与「给定尾险概率假设下的期望值 EV」两条曲线的分化区间。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>最终未获补偿储备损失概率 p_impair</span>
+              <span class="control-val" id="valPImpair">2.0%</span>
+            </div>
+            <input type="range" id="inPImpair" min="0" max="30" step="0.5" value="2" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>最终未获补偿损失比例 h（压力情景）</span>
+              <span class="control-val" id="valHaircut">8.0%</span>
+            </div>
+            <input type="range" id="inHaircut" min="0" max="50" step="0.5" value="8" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>黑名单冻结 / 污点拦截概率 p_freeze</span>
+              <span class="control-val" id="valPFreeze">0.10%</span>
+            </div>
+            <input type="range" id="inPFreeze" min="0" max="5" step="0.05" value="0.1" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">给定尾险假设下的单次期望净利 EV</div>
+            <div class="kpi-num num-neg" id="kpiEv">-$186</div>
+            <div class="kpi-sub" id="kpiEvSub">期望收益率 -0.037%（正常兑付 97.90%）</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">含尾险 EV 保本脱锚线 d_ev*</div>
+            <div class="kpi-num num-neg" id="kpiEvBe">38.7 bps</div>
+            <div class="kpi-sub" id="kpiEvBeSub">比无尾险可执行保本线抬高 +26.0 bps</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">最大可容忍黑名单冻结率 p_freeze_max</div>
+            <div class="kpi-num num-pos" id="kpiMaxFreeze">0.22%</div>
+            <div class="kpi-sub" id="kpiMaxFreezeSub">零减值假设下约每 448 笔仅容错 1 次冻结</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">当前损失概率下容忍储备损失 h_max</div>
+            <div class="kpi-num num-pos" id="kpiMaxHaircut">11.1%</div>
+            <div class="kpi-sub" id="kpiMaxHaircutSub">当前假设损失 8.0%（零冻结临界）</div>
+          </div>
+        </div>
+
+        <div id="tailBanner" class="callout"></div>
+
+        <div class="canvas-wrap">
+          <canvas id="evCanvas" width="880" height="295"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. 真实案例与历史数据口径</h2>
+        <p>2022–2023 年间的三轮稳定币压力测试从不同维度检验了「一级通道通畅度」「传统银行电汇窗口」与「规模/费率保本线」三项核心前提：</p>
+        <ol>
+          <li><strong>2022 年 5 月 Terra/UST 崩盘期间的 USDT 挤兑测试（一级通道持续兑付）</strong>：算法稳定币 UST 崩盘引发全市场流动性恐慌，USDT 在部分二级市场短暂下探至约 <strong><code>$0.95</code></strong>（约 <code>500 bps</code> 折价）。据 <a href="https://tether.io/news/more-outdated-allegations-from-the-wsj/" target="_blank" rel="noopener">Tether 官方披露</a>，其在约 48 小时内按 1:1 兑付约 <strong><code>$70 亿</code></strong>赎回请求（随后数周累计超过 <strong><code>$100 亿</code></strong>），一级直连机构扣除 <code>0.1%</code> 赎回费后锁定了显著正差价，并在数日内将二级价格拉回 <code>$1.00</code> 附近。</li>
+          <li><strong>2023 年 3 月 10–12 日硅谷银行（SVB）倒闭引发的 USDC 周末脱锚（银行窗口受限 + 敞口重定价）</strong>：<strong>3 月 10 日（周五）</strong>SVB 被 FDIC 接管，Circle 当晚披露其约 <strong><code>$400 亿</code></strong>总储备中有 <strong><code>$33 亿</code></strong>（约 <strong><code>8.25%</code></strong>）现金存款滞留于 SVB，Coinbase 同晚宣布周末暂停 USDC:USD 1:1 兑换；<strong>3 月 11 日（周六）</strong>Circle 进一步承诺，若 SVB 存款未能全额返还，将动用公司资源并在必要时引入外部资本弥补缺口。据<a href="https://www.federalreserve.gov/econres/notes/feds-notes/in-the-shadow-of-bank-run-lessons-from-the-silicon-valley-bank-failure-and-its-impact-on-stablecoins-20251217.html" target="_blank" rel="noopener">美联储 FEDS Notes 事件研究（及脚注 9）</a>所引 CryptoCompare 汇总的中心化交易所（CEX）订单簿数据，USDC 周末盘中低点一度下探至 <strong><code>$0.86</code></strong>（文中小时开盘价图表最低约 <strong><code>$0.90</code></strong>；上方 <code>1,200 bps / $0.88</code> 预设为介于二者之间的历史价格教学情景）——这一价格综合反映了市场对存款回收率的不确定性、周末传统电汇清算受阻及流动性挤兑（<strong>不能将 8.25% 的银行存款敞口等同于既定永久损失，也不能将折价差额简单拆分归因</strong>）。<strong>3 月 12 日（周日）</strong>美国财政部、美联储与 FDIC 发布<a href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20230312b.htm" target="_blank" rel="noopener">联合声明</a>全额保障 SVB 储户存款，随后 <a href="https://www.circle.com/pressroom/3-3-billion-of-usdc-reserve-risk-removed-dollar-de-peg-closes" target="_blank" rel="noopener">Circle 公告</a>确认 <code>$33 亿</code> 储备风险解除，银行恢复营业后 USDC 迅速回归 <code>$1.00</code>。</li>
+          <li><strong>2023 年 6 月 15 日 Curve 3pool USDT 失衡（区分最低起赎额、百万美元费率拐点与实际保本线）</strong>：据 <a href="https://www.coindesk.com/markets/2023/06/15/usdt-selling-on-curve-uniswap-spooks-traders-amid-bitcoin-drop" target="_blank" rel="noopener">CoinDesk 当日报道</a>，大额链上抛压将 Curve 3pool 中的 USDT 占比由均衡态约 33.3% 推升至超过 <strong><code>72%</code></strong>，USDT 最低报价下探至约 <strong><code>$0.9968</code></strong>（约 <code>32 bps</code>）。以 <code>40 bps</code> 脱锚、滑点 <code>8 bps</code>、占用 <code>2</code> 天、融资 <code>4.5%</code>、固定费 <code>$50</code> 这一具体成本情景对照：<strong><code>$200,000</code></strong> 本金因触发 <code>$1,000</code> 固定底费（等效 <code>50 bps</code>）而净亏约 <strong><code>-$457</code></strong>（经济保本线 <strong><code>62.6 bps</code></strong>）；但把本金提高到 <strong><code>$500,000</code></strong>（尚未跨过 <code>$1,000,000</code> 费率拐点）时，发行商底费已稀释至 <code>20 bps</code>、经济保本线降至 <strong><code>31.4 bps</code></strong>，单笔已可实现约 <strong><code>+$433</code></strong> 净利；跨过 <code>$1,000,000</code> 拐点后发行商费率才进一步收敛至最低的 <code>10 bps</code>。</li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <h2>5. 实战翻车暗雷与保本底线清单</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>翻车暗雷场景</th>
+                <th>底层亏本或被冻结机制</th>
+                <th>保本与风控最低底线</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>中小额误判 Tether 起赎门槛与底费保本线</strong></td>
+                <td>忽视 Tether <code>$100,000</code> 最低起赎门槛，或把 <code>0.1%</code> 比例费率误当全档位费率：在 <code>$100k–$200k</code> 规模下仅 <code>$1,000</code> 固定底费就等效 <code>50–100 bps</code>，叠加常规滑点、电汇费与融资成本后（如 <code>$200k</code> 给定成本案例保本线达 <code>62.6 bps</code>），<code>20–50 bps</code> 轻度脱锚往往倒挂（若其余摩擦为零，<code>$200k</code> 在 <code>50 bps</code> 脱锚处仍微赚约 <code>$5.03</code>，而 <code>$500k+</code> 或更深脱锚须按具体 <code>d_econ</code> 实算）。</td>
+                <td>每次提交前按实际到手面值 <code>Q</code> 分别核验最低起赎线 <code>d_min</code>、纯经济保本线 <code>d_econ</code> 与可执行保本线 <code>d_exec</code>，确认脱锚显著覆盖全链路成本后再执行。</td>
+              </tr>
+              <tr>
+                <td><strong>无一级直连权限却在二级市场加杠杆接盘</strong></td>
+                <td>常规 Circle Mint 美元电汇通道面向合规机构（仅 EEA 符合条件个人可走 MiCA 专门流程），Tether 直连有严格法域与 KYC 限制；无一级通道者无法锁定 1:1 兑付，只能承受二级折价继续扩大与借贷强平风险。</td>
+                <td>严格区分「满足发行商兑付条件下的价差锁定」与「无通道的二级市场回归博弈」；后者严禁使用高杠杆短期借贷资金博弈脱锚回归。</td>
+              </tr>
+              <tr>
+                <td><strong>混淆银行风险敞口与最终未获补偿损失</strong></td>
+                <td>若托管银行破产且最终未获监管兜底或发行商资本补足，底层储备形成真实净损失 <code>h</code>，按比例损失模型估算的理论回收价值将下移至 <code>1 - h</code>，盲目默认「必然回到 $1.00」会承担永久本金亏损。</td>
+                <td>先核查最新储备鉴证报告、受损机构敞口占比与发行商资本补足能力，用模拟器以假设性压力情景测算 <code>EV</code> 与 <code>h_max</code> 边界，并限制单笔风险敞口。</td>
+              </tr>
+              <tr>
+                <td><strong>恐慌盘低价扫入涉黑/高污点稳定币</strong></td>
+                <td>暴跌或黑客抛售窗口中，二级市场与场外折价筹码常夹杂制裁或盗窃资金；以太坊 USDT 合约允许黑名单地址继续被动收币并支持 <code>destroyBlackFunds</code> 销毁，USDC 则直接双向封锁收付，一级 KYT 审核同样会拦截冻结。</td>
+                <td>仅通过合规深池或已完成链上 KYT 筛查的交易对手获取筹码；对异常折价的场外来源零容忍，绝不为 <code>20–30 bps</code> 差价承担 <code>100%</code> 本金冻结风险。</td>
+              </tr>
+              <tr>
+                <td><strong>忽视传统电汇营业窗口与条款延期权</strong></td>
+                <td>传统美元电汇受代理行营业时间及 Fedwire 等资金结算系统工作日窗口约束（合资格机构的 24/7 合作通道除外），跨周末与联邦假日会拉长资金占用 <code>T</code>；且 Tether 现行服务条款第 6 节明示保留延期或暂停服务权利，若依赖高息短期拆借易引发资金链断裂。</td>
+                <td>传统美元电汇测算须按跨周末/节假日最坏天数留足冗余（如 <code>T + 2~4 天</code>），并避免用刚性短债覆盖不可控的审核与电汇延迟。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>6. 核验来源与模型边界</h2>
+        <ul>
+          <li>官方费用、合规政策、支付系统与合约源码：<a href="https://tether.to/en/fees/" target="_blank" rel="noopener">Tether 官方费用表（<code>tether.to/en/fees</code>）</a>（最低起赎/铸造 <code>$100,000</code>、赎回费 <code>max($1,000, 0.1%)</code>、铸造费 <code>0.1%</code>、审核费 <code>$150</code> 不可退）、<a href="https://tether.to/en/legal/" target="_blank" rel="noopener">Tether 现行服务条款（2026-02-26 更新）</a>（第 4 节法币付至本人指定银行账户；第 6 节延期或暂停服务保留权）、<a href="https://help.circle.com/support/en/usdc-eurc-redemption-structure?id=kb_article_view&sysparm_article=KB0010644" target="_blank" rel="noopener">Circle 官方 USDC/EURC 赎回费率结构说明</a>（Standard <code>0%</code> / Express <code>0.05%</code> 与净铸造抵扣规则）、<a href="https://www.circle.com/circle-mint" target="_blank" rel="noopener">Circle Mint 机构产品页</a>、<a href="https://www.circle.com/legal/mica-redemption-policy" target="_blank" rel="noopener">Circle MiCA 赎回政策第 2.2 节（EEA 个人例外）</a>、<a href="https://www.circle.com/blog/the-economics-of-usdc-and-why-our-partners-win" target="_blank" rel="noopener">Circle 24/7 合作通道机制说明</a>、<a href="https://www.frbservices.org/resources/financial-services/wires/fedwire-funds-service-national-settlement-service-operating-hours/" target="_blank" rel="noopener">Fedwire 官方营业时间说明</a>、<a href="https://www.swift.com/insights/press-releases/swift-testifies-before-european-parliament-committee-on-civil-liberties_justice-and-home-affairs-libe_" target="_blank" rel="noopener">SWIFT 官方报文网络定位声明</a>、以太坊主网 <a href="https://etherscan.io/address/0xdAC17F958D2ee523a2206206994597C13D831ec7" target="_blank" rel="noopener">USDT <code>TetherToken</code> 合约</a>（<code>isBlackListed</code> / <code>addBlackList</code> / <code>destroyBlackFunds</code>，<code>transfer</code>/<code>transferFrom</code> 仅校验转出方）与 <a href="https://etherscan.io/address/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" target="_blank" rel="noopener">USDC Proxy 合约</a>，以及 Circle 官方源码 <a href="https://github.com/circlefin/stablecoin-evm/blob/master/contracts/v1/Blacklistable.sol" target="_blank" rel="noopener"><code>Blacklistable.sol</code></a> / <a href="https://github.com/circlefin/stablecoin-evm/blob/master/contracts/v1/FiatTokenV1.sol" target="_blank" rel="noopener"><code>FiatTokenV1.sol</code></a> / <a href="https://github.com/circlefin/stablecoin-evm/blob/master/contracts/v2/FiatTokenV2_2.sol" target="_blank" rel="noopener"><code>FiatTokenV2_2.sol</code></a>。</li>
+          <li>历史脱锚与监管复盘来源：<a href="https://tether.io/news/more-outdated-allegations-from-the-wsj/" target="_blank" rel="noopener">Tether 2022 年 5 月 48 小时兑付 $70 亿官方披露</a>、<a href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20230312b.htm" target="_blank" rel="noopener">2023 年 3 月 12 日美国财政部、美联储与 FDIC 联合声明</a>、<a href="https://www.federalreserve.gov/econres/notes/feds-notes/in-the-shadow-of-bank-run-lessons-from-the-silicon-valley-bank-failure-and-its-impact-on-stablecoins-20251217.html" target="_blank" rel="noopener">美联储 FEDS Notes SVB 与稳定币事件研究</a>（CryptoCompare CEX 订单簿盘中低点 <code>$0.86</code>、小时开盘价最低约 <code>$0.90</code>）、<a href="https://www.circle.com/pressroom/3-3-billion-of-usdc-reserve-risk-removed-dollar-de-peg-closes" target="_blank" rel="noopener">Circle 官方 $33 亿 SVB 敞口解除公告</a>，以及 <a href="https://www.coindesk.com/markets/2023/06/15/usdt-selling-on-curve-uniswap-spooks-traders-amid-bitcoin-drop" target="_blank" rel="noopener">CoinDesk 2023 年 6 月 15 日 Curve 3pool USDT 失衡报道</a>（USDT 占比超 <code>72%</code>、最低 <code>$0.9968</code>）。</li>
+          <li><strong>模型边界与声明</strong>：本页全部计算在浏览器本地静态执行，不含实盘交易接口、私钥或资金操作，不构成投资建议。模拟器作以下简化说明：① 基准模型面向常规美元机构账户与传统银行电汇路径，未逐一建模 EEA MiCA 个人路径或特定合作银行 24/7 实时结算网络；② 二级市场执行摩擦以线性比例 <code>s_buy</code> 表示，未对大额扫单在 Curve/CEX 订单簿上的非线性深度曲线做逐档撮合；③ 折合年化 <code>APR = ROI × (365 / T)</code> 仅衡量单次事件期间的资金效率，脱锚为偶发事件，<strong>不可按 365 天持续复利外推</strong>；④ 模拟器②以三态互斥模型近似「正常 1:1 赎回 / 最终未获补偿储备损失 <code>h</code> / 黑名单全额冻结」，SVB 预设属于「历史价格情景 + 教学参数」，并非对 2023 年实盘机构费率或成交条件的精确还原；⑤ 各发行商费率、净铸造抵扣额度、银行截止时间及多链合约实现均以官方最新公告与对应链上实测合约为准。</li>
+        </ul>
+      </section>
+    </article>
+
+    <footer class="footer">
+      <a href="../index.html">← 返回 Crypto Edge Daily 首页</a>
+      <span>DAY 004 · 每日 09:00 (Asia/Shanghai) 自动投产 · 经 Codex Astra High 复核</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const el = id => document.getElementById(id);
+
+      const TETHER_MIN_QTY = 100000;
+      const TETHER_MIN_QTY_BIG = 100000n;
+      const TETHER_KINK_QTY_BIG = 1000000n;
+      const TETHER_FIXED_FLOOR = 1000;
+      const TETHER_RATE = 0.001;
+      const CIRCLE_EXPRESS_RATE = 0.0005;
+      const MAX_SCAN_BPS = 1500;
+      const ZERO_EPS = 1e-9; // Unified mathematical zero tolerance (USD)
+      const BPS_SCALE = 10000n;
+      const PRICE_DEN = 100000000n; // 10,000 bps * 10,000 sub-bps scale
+
+      const CHANNEL_LABELS = {
+        usdc_express: 'Circle Express',
+        usdc_standard: 'Circle Standard',
+        tether: 'Tether 直连',
+        custom_bps: '自定义通道'
+      };
+
+      const PRESETS = {
+        usdc_express: {
+          label: 'USDC Express',
+          channel: 'usdc_express', capital: 500000, depeg: 35, slip: 6,
+          customFee: 15, days: 1.0, fixed: 25, rate: 4.5,
+          pImpair: 2.0, haircut: 8.0, pFreeze: 0.10
+        },
+        tether_mid: {
+          label: 'USDT $500k 反例',
+          channel: 'tether', capital: 500000, depeg: 40, slip: 8,
+          customFee: 15, days: 2.0, fixed: 50, rate: 4.5,
+          pImpair: 1.5, haircut: 5.0, pFreeze: 0.10
+        },
+        tether_large: {
+          label: 'USDT $1.5M 大额',
+          channel: 'tether', capital: 1500000, depeg: 40, slip: 10,
+          customFee: 15, days: 2.0, fixed: 50, rate: 4.5,
+          pImpair: 1.5, haircut: 5.0, pFreeze: 0.10
+        },
+        tether_floor_trap: {
+          label: 'USDT 底费倒挂',
+          channel: 'tether', capital: 200000, depeg: 40, slip: 8,
+          customFee: 15, days: 2.0, fixed: 50, rate: 4.5,
+          pImpair: 1.5, haircut: 5.0, pFreeze: 0.10
+        },
+        svb_weekend: {
+          label: 'SVB 情景+教学参数',
+          channel: 'usdc_standard', capital: 500000, depeg: 1200, slip: 35,
+          customFee: 15, days: 3.0, fixed: 25, rate: 5.0,
+          pImpair: 15.0, haircut: 8.5, pFreeze: 0.05
+        },
+        tether_below_min: {
+          label: '低于 $100k 门槛',
+          channel: 'tether', capital: 50000, depeg: 150, slip: 10,
+          customFee: 15, days: 2.0, fixed: 35, rate: 4.5,
+          pImpair: 1.0, haircut: 5.0, pFreeze: 0.10
+        }
+      };
+
+      const sliderIds = [
+        'inCapital', 'inDepeg', 'inSlip', 'inCustomFee',
+        'inDays', 'inFixed', 'inRate',
+        'inPImpair', 'inHaircut', 'inPFreeze'
+      ];
+
+      const waterfallCanvas = el('waterfallCanvas');
+      const waterfallCtx = waterfallCanvas.getContext('2d');
+      const evCanvas = el('evCanvas');
+      const evCtx = evCanvas.getContext('2d');
+
+      function signState(v) {
+        if (!Number.isFinite(v) || Math.abs(v) <= ZERO_EPS) return 'zero';
+        return v > 0 ? 'pos' : 'neg';
+      }
+
+      function smartDigits(absVal) {
+        if (absVal <= ZERO_EPS) return 0;
+        if (absVal < 0.01) return 4;
+        if (absVal < 100) return 2;
+        return 0;
+      }
+
+      function fmtAbsUsd(v, digits) {
+        const a = Math.abs(v);
+        if (!Number.isFinite(a) || a <= ZERO_EPS) return '$0';
+        if (digits === undefined && a < 0.0001) return '<$0.0001';
+        const d = digits !== undefined ? digits : smartDigits(a);
+        return '$' + a.toLocaleString('en-US', {
+          minimumFractionDigits: d,
+          maximumFractionDigits: d
+        });
+      }
+
+      function fmtUsd(v, digits) {
+        if (!Number.isFinite(v) || Math.abs(v) <= ZERO_EPS) return '$0';
+        if (digits === undefined && Math.abs(v) < 0.0001) {
+          return (v < 0 ? '-' : '') + '<$0.0001';
+        }
+        const d = digits !== undefined ? digits : smartDigits(Math.abs(v));
+        const sign = v < 0 ? '-' : '';
+        return sign + '$' + Math.abs(v).toLocaleString('en-US', {
+          minimumFractionDigits: d,
+          maximumFractionDigits: d
+        });
+      }
+
+      function fmtSignedUsd(v, digits) {
+        const st = signState(v);
+        if (st === 'zero') return '$0';
+        if (digits === undefined && Math.abs(v) < 0.0001) {
+          return (st === 'pos' ? '+' : '-') + '<$0.0001';
+        }
+        const d = digits !== undefined ? digits : smartDigits(Math.abs(v));
+        return (st === 'pos' ? '+' : '-') + '$' + Math.abs(v).toLocaleString('en-US', {
+          minimumFractionDigits: d,
+          maximumFractionDigits: d
+        });
+      }
+
+      function fmtSignedPct(v, digits = 2, forceState) {
+        const st = forceState !== undefined ? forceState : (Math.abs(v) <= 1e-12 ? 'zero' : (v > 0 ? 'pos' : 'neg'));
+        if (st === 'zero') return (0).toFixed(digits) + '%';
+        const a = Math.abs(v);
+        if (a < 0.0001) return (st === 'pos' ? '+<0.0001%' : '-<0.0001%');
+        const minShown = Math.pow(10, -digits) / 2;
+        const useDigits = (a < minShown) ? 4 : digits;
+        return (st === 'pos' ? '+' : '-') + a.toFixed(useDigits) + '%';
+      }
+
+      function fmtDeltaBps(deltaBps, state) {
+        if (state === 'zero') return '恰好位于保本线';
+        const a = Math.abs(deltaBps);
+        const mag = a < 0.05 ? '<0.1 bps' : `${a.toFixed(1)} bps`;
+        return state === 'pos' ? `高于保本 +${mag}` : `低于保本 -${mag}`;
+      }
+
+      function evalCore(p, overrideDepegBps) {
+        const rawDepeg = overrideDepegBps !== undefined ? overrideDepegBps : p.depegBps;
+        const dBps = Math.max(0, Math.min(9500, rawDepeg));
+        const kInt = BigInt(Math.max(1, Math.round(p.capital)));
+        const slipBpsInt = BigInt(Math.max(0, Math.min(9999, Math.round(p.slipBps))));
+        const sKeep = 10000n - slipBpsInt;
+        const dScaled = BigInt(Math.round(dBps * Number(BPS_SCALE)));
+        const pNum = PRICE_DEN - dScaled; // >= 5,000,000n
+
+        // Exact rational Q = qNum / qDen = K * (1 - s_buy) / P_mkt
+        const qNum = kInt * sKeep * 10000n;
+        const qDen = pNum;
+
+        const k = Number(kInt);
+        const price = Number(pNum) / Number(PRICE_DEN);
+        const sBuy = Number(slipBpsInt) / 10000;
+        const days = Math.max(0.5, p.days);
+        const rFund = p.ratePct / 100;
+        const feeFixed = p.fixedUsd;
+
+        const qMidNum = kInt * PRICE_DEN;
+        const qMid = (qMidNum % pNum === 0n) ? Number(qMidNum / pNum) : Number(qMidNum) / Number(pNum);
+        const qty = (qNum % qDen === 0n) ? Number(qNum / qDen) : Number(qNum) / Number(qDen);
+        const spreadGross = qMid - k;
+        const lossBuy = qMid - qty;
+
+        // Exact BigInt cross-multiplication for Tether $100,000 minimum & $1,000,000 fee kink
+        const belowTetherMin = p.channel === 'tether' && (qNum < TETHER_MIN_QTY_BIG * qDen);
+        const tetherFloorActive = p.channel === 'tether' && !belowTetherMin && (qNum < TETHER_KINK_QTY_BIG * qDen);
+
+        let feeRedeem = 0;
+        if (p.channel === 'tether') {
+          feeRedeem = (qNum <= TETHER_KINK_QTY_BIG * qDen) ? TETHER_FIXED_FLOOR : (qty * TETHER_RATE);
+        } else if (p.channel === 'usdc_standard') {
+          feeRedeem = 0;
+        } else if (p.channel === 'usdc_express') {
+          feeRedeem = qty * CIRCLE_EXPRESS_RATE;
+        } else {
+          feeRedeem = qty * (p.customFeeBps / 10000);
+        }
+
+        const costFund = k * rFund * (days / 365);
+        const cashOut = qty - feeRedeem - feeFixed;
+        const cashNet = cashOut - k;
+        const netProfit = cashNet - costFund;
+        const netState = signState(netProfit);
+
+        const totalFriction = lossBuy + feeRedeem + feeFixed + costFund;
+        const frictionBps = (totalFriction / k) * 10000;
+        const roiNetPct = (netProfit / k) * 100;
+        const aprExcessPct = roiNetPct * (365 / days);
+
+        // Three distinct thresholds:
+        // 1) dStarMinBps: minimum depeg solely to reach Tether $100k minimum redemption quantity
+        const pStarMin = (k * (1 - sBuy)) / TETHER_MIN_QTY;
+        const dStarMinBps = (p.channel === 'tether') ? Math.max(0, (1 - pStarMin) * 10000) : 0;
+
+        // 2) dStarEconBps: pure economic break-even (Π_net = 0)
+        const kReq = k + feeFixed + costFund;
+        let qEcon = kReq;
+        if (p.channel === 'tether') {
+          qEcon = (kReq <= 999000) ? (kReq + TETHER_FIXED_FLOOR) : (kReq / (1 - TETHER_RATE));
+        } else if (p.channel === 'usdc_express') {
+          qEcon = kReq / (1 - CIRCLE_EXPRESS_RATE);
+        } else if (p.channel === 'custom_bps') {
+          const fr = Math.min(0.95, p.customFeeBps / 10000);
+          qEcon = kReq / (1 - fr);
+        } else {
+          qEcon = kReq;
+        }
+        const pStarEcon = (k * (1 - sBuy)) / qEcon;
+        const dStarEconBps = Math.max(0, (1 - pStarEcon) * 10000);
+
+        // 3) dStarExecBps: executable break-even = max(d_min, d_econ)
+        const dStarExecBps = Math.max(dStarMinBps, dStarEconBps);
+        const pStarExec = 1 - dStarExecBps / 10000;
+        const minCappedBreakEven = p.channel === 'tether' && (dStarMinBps > dStarEconBps + 1e-6);
+
+        return {
+          dBps, price, k, days, qMid, spreadGross, lossBuy, qty,
+          belowTetherMin, tetherFloorActive,
+          feeRedeem, feeFixed, costFund, cashOut, cashNet, netProfit, netState,
+          totalFriction, frictionBps, roiNetPct, aprExcessPct,
+          dStarMinBps, pStarEcon, dStarEconBps, pStarExec, dStarExecBps,
+          pStar: pStarExec, dStarBps: dStarExecBps, minCappedBreakEven
+        };
+      }
+
+      function evalTail(p, core) {
+        const pImpair = Math.min(1, Math.max(0, p.pImpairPct / 100));
+        const pFreeze = Math.min(1 - pImpair, Math.max(0, p.pFreezePct / 100));
+        const pNorm = Math.max(0, 1 - pImpair - pFreeze);
+        const h = Math.min(1, Math.max(0, p.haircutPct / 100));
+
+        const cashImpair = Math.max(0, core.qty * (1 - h) - core.feeRedeem - core.feeFixed);
+        const profitImpair = cashImpair - core.k - core.costFund;
+        const profitFreeze = -core.k - core.costFund;
+
+        const ev = pNorm * core.netProfit + pImpair * profitImpair + pFreeze * profitFreeze;
+        const evState = signState(ev);
+        const evRoiPct = (ev / core.k) * 100;
+
+        // Zero-impairment max freeze rate
+        const maxFreezeRate = core.netState === 'pos'
+          ? (core.netProfit / (core.netProfit + core.k + core.costFund))
+          : 0;
+
+        // Zero-freeze max haircut consistent with Math.max(0, ...) floor
+        let maxHaircut = null;
+        let maxHaircutFullLossOk = false;
+        let evAtFullLoss = null;
+        if (pImpair > 0) {
+          evAtFullLoss = (1 - pImpair) * core.netProfit + pImpair * (-core.k - core.costFund);
+          if (core.netState !== 'pos') {
+            maxHaircut = 0;
+          } else if (evAtFullLoss >= -ZERO_EPS) {
+            maxHaircut = 1;
+            maxHaircutFullLossOk = true;
+          } else {
+            maxHaircut = Math.min(1, core.netProfit / (pImpair * core.qty));
+          }
+        }
+
+        return {
+          pImpair, pFreeze, pNorm, h,
+          profitImpair, profitFreeze, ev, evState, evRoiPct,
+          maxFreezeRate, maxHaircut, maxHaircutFullLossOk, evAtFullLoss
+        };
+      }
+
+      function findEvBreakEvenBps(p) {
+        const evAt = d => {
+          const c = evalCore(p, d);
+          if (c.belowTetherMin) return -1e12;
+          return evalTail(p, c).ev;
+        };
+        let lo = 0;
+        let hi = 9500;
+        if (evAt(hi) < -ZERO_EPS) return null;
+        if (evAt(lo) >= -ZERO_EPS) return 0;
+        for (let i = 0; i < 60; i++) {
+          const mid = (lo + hi) / 2;
+          if (evAt(mid) >= -ZERO_EPS) hi = mid;
+          else lo = mid;
+        }
+        return hi;
+      }
+
+      function drawWaterfall(core) {
+        const ctx = waterfallCtx;
+        const w = waterfallCanvas.width;
+        const h = waterfallCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const padL = 62, padR = 26, padT = 34, padB = 56;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+
+        if (core.belowTetherMin) {
+          ctx.fillStyle = 'rgba(251, 113, 133, 0.08)';
+          ctx.fillRect(padL, padT, plotW, plotH);
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.5)';
+          ctx.strokeRect(padL, padT, plotW, plotH);
+
+          ctx.fillStyle = '#fb7185';
+          ctx.font = '700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Tether 一级赎回门槛拦截：当前购入面值未达 $100,000', w / 2, padT + plotH / 2 - 14);
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '13px "JetBrains Mono", Consolas, monospace';
+          const shortAmt = TETHER_MIN_QTY - core.qty;
+          ctx.fillText(`当前 Q = ${fmtUsd(core.qty, 0)}  |  还差 ${fmtUsd(shortAmt, 0)} 才可向 Tether 提交赎回申请`, w / 2, padT + plotH / 2 + 16);
+          return;
+        }
+
+        const totalColor = core.netState === 'pos' ? '#34d399' : (core.netState === 'zero' ? '#fbbf24' : '#fb7185');
+        const steps = [
+          { label: '折价毛差价', val: core.spreadGross, start: 0, end: core.spreadGross, color: '#38bdf8' },
+          { label: '二级滑点/费', val: -core.lossBuy, start: core.spreadGross, end: core.spreadGross - core.lossBuy, color: '#fbbf24' },
+          { label: '一级赎回费', val: -core.feeRedeem, start: core.spreadGross - core.lossBuy, end: core.spreadGross - core.lossBuy - core.feeRedeem, color: '#fb7185' },
+          { label: 'Gas+电汇费', val: -core.feeFixed, start: core.spreadGross - core.lossBuy - core.feeRedeem, end: core.cashNet, color: '#f97316' },
+          { label: 'T天融资成本', val: -core.costFund, start: core.cashNet, end: core.netProfit, color: '#a78bfa' },
+          { label: '超额净利 Π_net', val: core.netProfit, start: 0, end: core.netProfit, color: totalColor, isTotal: true }
+        ];
+
+        let maxVal = 100;
+        let minVal = 0;
+        steps.forEach(s => {
+          maxVal = Math.max(maxVal, s.start, s.end);
+          minVal = Math.min(minVal, s.start, s.end);
+        });
+        const span = Math.max(100, maxVal - minVal);
+        const yMax = maxVal + span * 0.16;
+        const yMin = minVal - span * 0.16;
+        const yToPx = v => padT + ((yMax - v) / (yMax - yMin)) * plotH;
+        const zeroY = yToPx(0);
+
+        ctx.strokeStyle = '#243049';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const v = yMin + (i / 4) * (yMax - yMin);
+          const y = yToPx(v);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText(fmtUsd(v, 0), padL - 8, y + 4);
+        }
+
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(padL, zeroY);
+        ctx.lineTo(w - padR, zeroY);
+        ctx.stroke();
+
+        const barSlot = plotW / steps.length;
+        const barW = Math.min(82, barSlot * 0.56);
+
+        steps.forEach((s, i) => {
+          const cx = padL + barSlot * (i + 0.5);
+          const x = cx - barW / 2;
+          const y1 = yToPx(s.start);
+          const y2 = yToPx(s.end);
+          const top = Math.min(y1, y2);
+          const bh = Math.max(2, Math.abs(y2 - y1));
+
+          if (i > 0 && !s.isTotal) {
+            const prevCx = padL + barSlot * (i - 0.5);
+            ctx.strokeStyle = 'rgba(147, 164, 190, 0.35)';
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(prevCx + barW / 2, y1);
+            ctx.lineTo(x, y1);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          ctx.fillStyle = s.color;
+          ctx.fillRect(x, top, barW, bh);
+
+          ctx.fillStyle = '#e6edf7';
+          ctx.font = '700 11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'center';
+          const labelY = (s.end >= s.start) ? (top - 7) : (top + bh + 13);
+          ctx.fillText(fmtSignedUsd(s.val), cx, Math.min(h - padB - 4, Math.max(padT + 10, labelY)));
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+          ctx.fillText(s.label, cx, h - 22);
+        });
+
+        ctx.fillStyle = '#93a4be';
+        ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('单笔一级赎回现金流拆解（美元 · 折价毛利逐项扣除全链路摩擦）', padL, 18);
+      }
+
+      function drawEvScan(p, curCore, curTail, evBeBps) {
+        const ctx = evCtx;
+        const w = evCanvas.width;
+        const h = evCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const padL = 62, padR = 26, padT = 38, padB = 46;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+
+        const samples = [];
+        const step = 10;
+        let minY = -2;
+        let maxY = 2;
+        for (let d = 0; d <= MAX_SCAN_BPS; d += step) {
+          const c = evalCore(p, d);
+          const t = evalTail(p, c);
+          const nomRoi = c.belowTetherMin ? null : c.roiNetPct;
+          const evRoi = c.belowTetherMin ? null : t.evRoiPct;
+          if (nomRoi !== null) {
+            minY = Math.min(minY, nomRoi, evRoi);
+            maxY = Math.max(maxY, nomRoi, evRoi);
+          }
+          samples.push({ d, nomRoi, evRoi, blocked: c.belowTetherMin });
+        }
+
+        const spanY = Math.max(2, maxY - minY);
+        const yMax = maxY + spanY * 0.14;
+        const yMin = minY - spanY * 0.14;
+
+        const xToPx = d => padL + (d / MAX_SCAN_BPS) * plotW;
+        const yToPx = y => padT + ((yMax - y) / (yMax - yMin)) * plotH;
+        const zeroY = yToPx(0);
+
+        const blockedSamples = samples.filter(s => s.blocked);
+        if (blockedSamples.length > 0) {
+          const maxBlockedD = blockedSamples[blockedSamples.length - 1].d;
+          const bxEnd = xToPx(Math.min(MAX_SCAN_BPS, maxBlockedD));
+          ctx.fillStyle = 'rgba(251, 113, 133, 0.12)';
+          ctx.fillRect(padL, padT, Math.max(0, bxEnd - padL), plotH);
+        }
+
+        if (!curCore.belowTetherMin || blockedSamples.length < samples.length) {
+          const d1 = Math.min(MAX_SCAN_BPS, curCore.dStarExecBps);
+          const d2 = evBeBps === null ? MAX_SCAN_BPS : Math.min(MAX_SCAN_BPS, evBeBps);
+          if (d2 > d1) {
+            ctx.fillStyle = 'rgba(251, 191, 36, 0.09)';
+            ctx.fillRect(xToPx(d1), padT, xToPx(d2) - xToPx(d1), plotH);
+          }
+        }
+
+        ctx.strokeStyle = '#243049';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const v = yMin + (i / 4) * (yMax - yMin);
+          const y = yToPx(v);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText(v.toFixed(1) + '%', padL - 8, y + 4);
+        }
+        [0, 300, 600, 900, 1200, 1500].forEach(d => {
+          const x = xToPx(d);
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${d}bp ($${(1 - d / 10000).toFixed(2)})`, x, h - 18);
+        });
+
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(padL, zeroY);
+        ctx.lineTo(w - padR, zeroY);
+        ctx.stroke();
+
+        function plotLine(key, color) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          let started = false;
+          samples.forEach(s => {
+            if (s[key] === null) {
+              started = false;
+              return;
+            }
+            const x = xToPx(s.d);
+            const y = yToPx(s[key]);
+            if (!started) {
+              ctx.moveTo(x, y);
+              started = true;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          });
+          ctx.stroke();
+        }
+        plotLine('nomRoi', '#34d399');
+        plotLine('evRoi', '#fbbf24');
+
+        if (curCore.dStarExecBps >= 0 && curCore.dStarExecBps <= MAX_SCAN_BPS) {
+          const x = xToPx(curCore.dStarExecBps);
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (evBeBps !== null && evBeBps >= 0 && evBeBps <= MAX_SCAN_BPS) {
+          const x = xToPx(evBeBps);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        const curX = xToPx(Math.min(MAX_SCAN_BPS, curCore.dBps));
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(curX, padT);
+        ctx.lineTo(curX, padT + plotH);
+        ctx.stroke();
+
+        if (!curCore.belowTetherMin) {
+          ctx.fillStyle = '#34d399';
+          ctx.beginPath();
+          ctx.arc(curX, yToPx(curCore.roiNetPct), 4.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(curX, yToPx(curTail.evRoiPct), 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#fb7185';
+          ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('当前本金在红影区间内未达 Tether $100,000 最低赎回面值，一级赎回被拦截', padL + plotW / 2, padT + 26);
+        }
+
+        ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'left';
+        const lx = padL;
+        ctx.fillStyle = '#34d399';
+        ctx.fillRect(lx, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText('无尾险净收益率 ROI', lx + 17, 16);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(lx + 150, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText('含尾险期望收益率 EV/K', lx + 167, 16);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(lx + 325, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText(`当前脱锚 ${curCore.dBps} bps`, lx + 342, 16);
+
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.fillRect(lx + 475, 7, 12, 10);
+        ctx.fillStyle = '#93a4be';
+        ctx.fillText('黄影：账面正收益但 EV 仍为负的尾险陷阱区', lx + 492, 16);
+      }
+
+      function readParams() {
+        return {
+          channel: el('inChannel').value,
+          capital: parseFloat(el('inCapital').value),
+          depegBps: parseFloat(el('inDepeg').value),
+          slipBps: parseFloat(el('inSlip').value),
+          customFeeBps: parseFloat(el('inCustomFee').value),
+          days: parseFloat(el('inDays').value),
+          fixedUsd: parseFloat(el('inFixed').value),
+          ratePct: parseFloat(el('inRate').value),
+          pImpairPct: parseFloat(el('inPImpair').value),
+          haircutPct: parseFloat(el('inHaircut').value),
+          pFreezePct: parseFloat(el('inPFreeze').value)
+        };
+      }
+
+      function setNumClass(node, cls) {
+        node.className = 'kpi-num' + (cls ? ' ' + cls : '');
+      }
+
+      function render() {
+        const p = readParams();
+        const core = evalCore(p);
+        const tail = evalTail(p, core);
+        const evBeBps = findEvBreakEvenBps(p);
+
+        el('valChannel').textContent = CHANNEL_LABELS[p.channel] || p.channel;
+        el('valCapital').textContent = fmtUsd(p.capital, 0);
+        el('valDepeg').textContent = `${p.depegBps} bps ($${core.price.toFixed(4)})`;
+        el('valSlip').textContent = `${p.slipBps} bps`;
+        el('valCustomFee').textContent = p.channel === 'custom_bps' ? `${p.customFeeBps} bps` : `${p.customFeeBps} bps（未启用）`;
+        el('inCustomFee').disabled = p.channel !== 'custom_bps';
+        el('valDays').textContent = `${p.days.toFixed(1)} 天`;
+        el('valFixed').textContent = fmtUsd(p.fixedUsd, 0);
+        el('valRate').textContent = `${p.ratePct.toFixed(1)}%`;
+        el('valPImpair').textContent = `${p.pImpairPct.toFixed(1)}%`;
+        el('valHaircut').textContent = `${p.haircutPct.toFixed(1)}%`;
+        el('valPFreeze').textContent = `${p.pFreezePct.toFixed(2)}%`;
+
+        el('kpiQty').textContent = fmtUsd(core.qty, 0);
+        el('kpiQtySub').textContent = `报价 $${core.price.toFixed(4)} ｜ 折价毛差价 ${fmtSignedUsd(core.spreadGross)}`;
+
+        const effRedeemBps = (core.feeRedeem / core.qty) * 10000;
+        el('kpiFriction').textContent = fmtUsd(core.totalFriction);
+        el('kpiFrictionSub').textContent = `等效 ${core.frictionBps.toFixed(1)} bps（赎回费 ${fmtUsd(core.feeRedeem)} / ${effRedeemBps.toFixed(1)} bps ｜ 滑点 ${fmtUsd(core.lossBuy)}）`;
+
+        const banner = el('statusBanner');
+        if (core.belowTetherMin) {
+          el('kpiNet').textContent = '不可赎回';
+          setNumClass(el('kpiNet'), 'num-neg');
+          el('kpiCashSub').textContent = `面值距 Tether $100,000 门槛还差 ${fmtAbsUsd(TETHER_MIN_QTY - core.qty)}`;
+
+          el('kpiApr').textContent = '受门槛拦截';
+          setNumClass(el('kpiApr'), 'num-neg');
+          el('kpiRoiSub').textContent = '未达起赎门槛，一级套利无法执行';
+
+          el('kpiBreakevenLabel').textContent = '可执行保本线 d_exec（起赎 vs 经济）';
+          el('kpiBreakeven').textContent = core.dStarExecBps > 5000 ? '>5,000 bps' : `${core.dStarExecBps.toFixed(1)} bps`;
+          setNumClass(el('kpiBreakeven'), 'num-neg');
+          el('kpiBreakevenSub').textContent = `最低起赎 d_min ${core.dStarMinBps.toFixed(1)} bps ｜ 经济保本 d_econ ${core.dStarEconBps.toFixed(1)} bps`;
+
+          banner.className = 'callout callout-danger';
+          banner.innerHTML = `<strong>门槛拦截（一级不可执行）</strong>：Tether 官方一级赎回最低门槛为 <code>$100,000</code>。当前本金 <code>${fmtUsd(core.k, 0)}</code> 在 <code>${core.dBps} bps</code> 脱锚下仅购得 <code>${fmtUsd(core.qty)}</code> 面值（还差 <code>${fmtAbsUsd(TETHER_MIN_QTY - core.qty)}</code>，须脱锚 ≥ <code>${core.dStarMinBps.toFixed(1)} bps</code> 才可提交赎回），无法提交直连赎回；强行操作只能被动承担二级市场价格波动风险。`;
+        } else {
+          const netCls = core.netState === 'pos' ? 'num-pos' : (core.netState === 'zero' ? 'num-warn' : 'num-neg');
+          el('kpiNet').textContent = fmtSignedUsd(core.netProfit);
+          setNumClass(el('kpiNet'), netCls);
+          el('kpiCashSub').textContent = `现金净利 ${fmtSignedUsd(core.cashNet)}（${core.days.toFixed(1)} 天融资成本 ${fmtUsd(core.costFund)}）`;
+
+          el('kpiApr').textContent = fmtSignedPct(core.aprExcessPct, 1, core.netState);
+          setNumClass(el('kpiApr'), netCls);
+          el('kpiRoiSub').textContent = `单次 ${fmtSignedPct(core.roiNetPct, 3, core.netState)} ｜ 仅反映 ${core.days.toFixed(1)} 天资金效率（非复利）`;
+
+          // Single source of truth: drive break-even color & delta text strictly from core.netState
+          const marginBps = core.dBps - core.dStarEconBps;
+          const deltaTxt = fmtDeltaBps(marginBps, core.netState);
+          if (p.channel === 'tether' && core.dStarMinBps > 1e-6) {
+            el('kpiBreakevenLabel').textContent = '可执行保本线 d_exec（起赎 vs 经济）';
+            el('kpiBreakeven').textContent = `${core.dStarExecBps.toFixed(1)} bps`;
+            setNumClass(el('kpiBreakeven'), netCls);
+            el('kpiBreakevenSub').textContent = `最低起赎 d_min ${core.dStarMinBps.toFixed(1)} bps ｜ 经济保本 ${core.dStarEconBps.toFixed(1)} bps（${deltaTxt}）`;
+          } else {
+            el('kpiBreakevenLabel').textContent = '当前通道可执行保本线 d_exec';
+            el('kpiBreakeven').textContent = `${core.dStarEconBps.toFixed(1)} bps`;
+            setNumClass(el('kpiBreakeven'), netCls);
+            el('kpiBreakevenSub').textContent = `保本价 $${core.pStarEcon.toFixed(4)} ｜ ${deltaTxt}`;
+          }
+
+          if (core.netState === 'zero') {
+            banner.className = 'callout callout-warn';
+            banner.innerHTML = `<strong>恰好保本（超额净利 $0，无正收益）</strong>：当前脱锚 <code>${core.dBps} bps</code> 恰好等于经济保本线 <code>${core.dStarEconBps.toFixed(1)} bps</code>，全链路收益与成本完全抵消，尚无正向套利激励。`;
+          } else if (core.netState === 'neg') {
+            banner.className = 'callout callout-danger';
+            const floorHint = core.tetherFloorActive
+              ? `且当前面值低于 <code>$1,000,000</code> 拐点，触发 Tether <code>$1,000</code> 固定底费（等效 <strong>${effRedeemBps.toFixed(1)} bps</strong>），`
+              : '';
+            banner.innerHTML = `<strong>摩擦倒挂（当前参数净亏 ${fmtAbsUsd(core.netProfit)}）</strong>：当前脱锚 <code>${core.dBps} bps</code> 低于经济保本线 <code>${core.dStarEconBps.toFixed(1)} bps</code>，${floorHint}全链路成本已完全吞噬折价差价。`;
+          } else if (core.tetherFloorActive) {
+            banner.className = 'callout callout-warn';
+            banner.innerHTML = `<strong>正向净利但仍处于 Tether $1,000 底费区间</strong>：当前面值 <code>${fmtUsd(core.qty, 0)}</code> 虽未跨过 <code>$1,000,000</code> 费率拐点（发行商费率等效 <strong>${effRedeemBps.toFixed(1)} bps</strong>，高于大额 10 bps），但脱锚已覆盖全部摩擦，单次仍净赚 <strong>${fmtSignedUsd(core.netProfit)}</strong>；进一步扩大规模可继续压低保本线。`;
+          } else {
+            banner.className = 'callout';
+            banner.innerHTML = `<strong>无尾险口径正向套利</strong>：扣除二级滑点、一级赎回费、电汇固定费及 <code>${core.days.toFixed(1)}</code> 天资金成本后，单次净赚 <strong>${fmtSignedUsd(core.netProfit)}</strong>（<code>${fmtSignedPct(core.roiNetPct, 3, core.netState)}</code>）。请继续核对下方模拟器 ② 中的最终储备损失与黑名单冻结尾险。`;
+          }
+        }
+
+        // Simulator 2 KPIs
+        const tailBanner = el('tailBanner');
+        if (core.belowTetherMin) {
+          el('kpiEv').textContent = '不可赎回';
+          setNumClass(el('kpiEv'), 'num-neg');
+          el('kpiEvSub').textContent = '未达 Tether $100,000 门槛，一级路径不可执行';
+
+          el('kpiEvBe').textContent = evBeBps === null ? '无法回本' : `${evBeBps.toFixed(1)} bps`;
+          setNumClass(el('kpiEvBe'), 'num-neg');
+          el('kpiEvBeSub').textContent = evBeBps === null ? '当前尾险过高，全量程无正 EV' : '须先跨过 $100k 面值门槛与尾险成本';
+
+          el('kpiMaxFreeze').textContent = '0.00%';
+          setNumClass(el('kpiMaxFreeze'), 'num-neg');
+          el('kpiMaxFreezeSub').textContent = '当前参数不可执行一级赎回';
+
+          el('kpiMaxHaircut').textContent = '0.0%';
+          setNumClass(el('kpiMaxHaircut'), 'num-neg');
+          el('kpiMaxHaircutSub').textContent = '请先满足 $100,000 起赎门槛';
+
+          tailBanner.className = 'callout callout-danger';
+          tailBanner.innerHTML = `<strong>门槛约束优先</strong>：当前投入本金在 <code>${core.dBps} bps</code> 脱锚下尚未满足 Tether <code>$100,000</code> 最低赎回面值，无法通过一级通道锁定回归收益。`;
+        } else {
+          const evCls = tail.evState === 'pos' ? 'num-pos' : (tail.evState === 'zero' ? 'num-warn' : 'num-neg');
+          el('kpiEv').textContent = fmtSignedUsd(tail.ev);
+          setNumClass(el('kpiEv'), evCls);
+          el('kpiEvSub').textContent = `期望收益率 ${fmtSignedPct(tail.evRoiPct, 3, tail.evState)}（正常兑付 ${(tail.pNorm * 100).toFixed(2)}%）`;
+
+          if (evBeBps === null) {
+            el('kpiEvBe').textContent = '全量程负 EV';
+            setNumClass(el('kpiEvBe'), 'num-neg');
+            el('kpiEvBeSub').textContent = '储备损失与冻结尾险过高，脱锚至 95% 仍难回本';
+          } else {
+            el('kpiEvBe').textContent = `${evBeBps.toFixed(1)} bps`;
+            // Drive EV break-even color strictly from tail.evState
+            setNumClass(el('kpiEvBe'), evCls);
+            const deltaBe = evBeBps - core.dStarExecBps;
+            el('kpiEvBeSub').textContent = Math.abs(deltaBe) <= 0.05
+              ? '当前无额外尾险抬升（与无尾险可执行保本线重合）'
+              : `比无尾险可执行保本线抬高 ${deltaBe >= 0 ? '+' : ''}${deltaBe.toFixed(1)} bps`;
+          }
+
+          const maxFreezePct = tail.maxFreezeRate * 100;
+          el('kpiMaxFreeze').textContent = (tail.maxFreezeRate > 0 && maxFreezePct < 0.01)
+            ? '<0.01%'
+            : `${maxFreezePct.toFixed(2)}%`;
+          setNumClass(el('kpiMaxFreeze'), (tail.maxFreezeRate > tail.pFreeze && core.netState === 'pos') ? 'num-pos' : (core.netState === 'zero' && tail.pFreeze === 0 ? 'num-warn' : 'num-neg'));
+          el('kpiMaxFreezeSub').textContent = tail.maxFreezeRate > 0
+            ? `零减值假设下约每 ${Math.max(1, Math.round(1 / tail.maxFreezeRate)).toLocaleString('en-US')} 笔仅容错 1 次冻结`
+            : '当前账面无正毛利，冻结容错空间为 0';
+
+          if (tail.maxHaircut === null) {
+            el('kpiMaxHaircut').textContent = '未设损失概率';
+            setNumClass(el('kpiMaxHaircut'), '');
+            el('kpiMaxHaircutSub').textContent = '调高 p_impair 可测算最终储备损失临界线';
+          } else if (tail.maxHaircutFullLossOk) {
+            el('kpiMaxHaircut').textContent = '100%（全损仍非负）';
+            setNumClass(el('kpiMaxHaircut'), 'num-pos');
+            el('kpiMaxHaircutSub').textContent = `即使储备 100% 全损，零冻结 EV 仍为 ${fmtSignedUsd(tail.evAtFullLoss)}`;
+          } else {
+            el('kpiMaxHaircut').textContent = (tail.maxHaircut > 0 && tail.maxHaircut * 100 < 0.1)
+              ? '<0.1%'
+              : `${(tail.maxHaircut * 100).toFixed(1)}%`;
+            setNumClass(el('kpiMaxHaircut'), tail.maxHaircut > tail.h ? 'num-pos' : 'num-neg');
+            el('kpiMaxHaircutSub').textContent = `当前假设损失 ${(tail.h * 100).toFixed(1)}%（零冻结临界）`;
+          }
+
+          if (tail.evState === 'zero') {
+            tailBanner.className = 'callout callout-warn';
+            tailBanner.innerHTML = `<strong>恰好保本（EV = $0，无正期望优势）</strong>：当前参数下含尾险期望超额收益恰好为零，尚不具备正向套利优势。`;
+          } else if (core.netState === 'pos' && tail.evState === 'neg') {
+            tailBanner.className = 'callout callout-warn';
+            tailBanner.innerHTML = `<strong>尾险陷阱区（账面盈利 ${fmtSignedUsd(core.netProfit)}，但期望值 EV 为 ${fmtSignedUsd(tail.ev)}）</strong>：计入 <code>${(tail.pImpair * 100).toFixed(1)}%</code> 最终储备损失概率（损失 <code>${(tail.h * 100).toFixed(1)}%</code>）与 <code>${(tail.pFreeze * 100).toFixed(2)}%</code> 黑名单冻结风险后，当前脱锚补偿不足以覆盖尾部敞口；需等待更深脱锚（≥ <code>${evBeBps === null ? '不可行' : evBeBps.toFixed(1) + ' bps'}</code>）或先排除污点与减值风险。`;
+          } else if (tail.evState === 'neg') {
+            tailBanner.className = 'callout callout-danger';
+            tailBanner.innerHTML = `<strong>负期望区间（EV = ${fmtSignedUsd(tail.ev)}）</strong>：当前参数下无论是否计入尾部风险均不具备正向优势，属于典型「捡钢镚冒大亏风险」区间。`;
+          } else {
+            tailBanner.className = 'callout';
+            tailBanner.innerHTML = `<strong>正期望回归窗口（EV = ${fmtSignedUsd(tail.ev)}）</strong>：即便计入设定的最终储备损失与黑名单冻结尾险，单次期望超额收益仍为正（<code>${fmtSignedPct(tail.evRoiPct, 3, tail.evState)}</code>）。实盘仍须执行链上 KYT 筛查并控制单次仓位上限，防止单笔极端事件击穿总本金。`;
+          }
+        }
+
+        drawWaterfall(core);
+        drawEvScan(p, core, tail, evBeBps);
+      }
+
+      function applyPreset(key) {
+        const cfg = PRESETS[key];
+        if (!cfg) return;
+        el('valPreset').textContent = cfg.label;
+        el('inChannel').value = cfg.channel;
+        el('inCapital').value = String(cfg.capital);
+        el('inDepeg').value = String(cfg.depeg);
+        el('inSlip').value = String(cfg.slip);
+        el('inCustomFee').value = String(cfg.customFee);
+        el('inDays').value = String(cfg.days);
+        el('inFixed').value = String(cfg.fixed);
+        el('inRate').value = String(cfg.rate);
+        el('inPImpair').value = String(cfg.pImpair);
+        el('inHaircut').value = String(cfg.haircut);
+        el('inPFreeze').value = String(cfg.pFreeze);
+        render();
+      }
+
+      el('inPreset').addEventListener('change', e => {
+        if (e.target.value !== 'custom') {
+          applyPreset(e.target.value);
+        } else {
+          el('valPreset').textContent = '自定义';
+          render();
+        }
+      });
+
+      el('inChannel').addEventListener('change', () => {
+        el('inPreset').value = 'custom';
+        el('valPreset').textContent = '自定义';
+        render();
+      });
+
+      sliderIds.forEach(id => {
+        el(id).addEventListener('input', () => {
+          el('inPreset').value = 'custom';
+          el('valPreset').textContent = '自定义';
+          render();
+        });
+      });
+
+      applyPreset('usdc_express');
+    })();
+  </script>
+</body>
+</html>

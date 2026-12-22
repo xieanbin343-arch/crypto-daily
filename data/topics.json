@@ -42,14 +42,21 @@
       "simulator": "Aave V3 清算分账与净利测算器 + 暴跌坏账/罢工相变曲线",
       "file": "posts/2026-12-21-aave-v3-liquidation-health-factor-bad-debt.html",
       "reading_minutes": 8
+    },
+    {
+      "id": 4,
+      "date": "2026-12-22",
+      "slug": "2026-12-22-stablecoin-depeg-redemption-arbitrage",
+      "title": "稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界",
+      "category": "稳定币与脱锚",
+      "tags": ["稳定币脱锚", "一级赎回套利", "USDT/USDC", "黑名单冻结", "脱锚回归边界"],
+      "summary": "拆解 Tether $100,000 起赎门槛与 max($1,000, 0.1%) 阶梯底费、Circle Mint Standard/Express 分级、以太坊 USDT 单向拦截+销毁与 USDC 双向拦截合约差异，复盘 2022–2023 三次压力事件，并内置一级赎回现金流瀑布图与含尾险 EV 脱锚回归边界模拟器。",
+      "simulator": "一级赎回摩擦与年化瀑布测算器 + 含储备缺口/黑名单尾险 EV 脱锚边界扫描器",
+      "file": "posts/2026-12-22-stablecoin-depeg-redemption-arbitrage.html",
+      "reading_minutes": 8
     }
   ],
   "backlog": [
-    {
-      "topic": "稳定币脱锚与赎回套利底层：USDT/USDC 一级赎回机制、黑名单冻结与脱锚回归边界",
-      "category": "稳定币与脱锚",
-      "simulator_idea": "稳定币偏离基点、赎回周期/费率与资金占用有效年化测算器"
-    },
     {
       "topic": "DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬",
       "category": "借贷与清算",
