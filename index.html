@@ -23,11 +23,11 @@
       <div class="stats-row">
         <div class="stat-card">
           <div class="stat-label">已部署期数</div>
-          <div class="stat-value">4</div>
+          <div class="stat-value">5</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">最近更新</div>
-          <div class="stat-value">2026-12-22</div>
+          <div class="stat-value">2026-12-26</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">覆盖主题分类</div>
@@ -35,7 +35,7 @@
         </div>
         <div class="stat-card">
           <div class="stat-label">待排期实战主题</div>
-          <div class="stat-value">14</div>
+          <div class="stat-value">13</div>
         </div>
       </div>
     </section>
@@ -43,13 +43,26 @@
     <section>
       <div class="filter-bar">
         <div class="pill-group" id="catPills">
-          <button class="pill active" data-cat="all">全部 (4)</button><button class="pill" data-cat="DEX与流动性">DEX与流动性 (1)</button><button class="pill" data-cat="借贷与清算">借贷与清算 (1)</button><button class="pill" data-cat="稳定币与脱锚">稳定币与脱锚 (1)</button><button class="pill" data-cat="衍生品微结构">衍生品微结构 (1)</button>
+          <button class="pill active" data-cat="all">全部 (5)</button><button class="pill" data-cat="DEX与流动性">DEX与流动性 (1)</button><button class="pill" data-cat="借贷与清算">借贷与清算 (2)</button><button class="pill" data-cat="稳定币与脱锚">稳定币与脱锚 (1)</button><button class="pill" data-cat="衍生品微结构">衍生品微结构 (1)</button>
         </div>
         <input class="search-input" id="searchInput" type="search" placeholder="搜索套利机制、清算、脱锚、MEV 或防冻..." />
       </div>
 
       <div class="post-grid" id="postGrid">
-        <a class="post-card" href="posts/2026-12-22-stablecoin-depeg-redemption-arbitrage.html" data-cat="稳定币与脱锚" data-search="稳定币脱锚与赎回套利底层：usdt/usdc 一级赎回机制、黑名单冻结与脱锚回归边界 稳定币与脱锚 拆解 tether $100,000 起赎门槛与 max($1,000, 0.1%) 阶梯底费、circle mint standard/express 分级、以太坊 usdt 单向拦截+销毁与 usdc 双向拦截合约差异，复盘 2022–2023 三次压力事件，并内置一级赎回现金流瀑布图与含尾险 ev 脱锚回归边界模拟器。 稳定币脱锚 一级赎回套利 usdt/usdc 黑名单冻结 脱锚回归边界">
+        <a class="post-card" href="posts/2026-12-26-defi-kink-interest-rate-looping.html" data-cat="借贷与清算" data-search="defi 借贷双斜率利率模型（kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬 借贷与清算 基于 aave v3、compound v3 与 fraxlend 合约源码，以 90% 模拟拐点为例拆解拐点前后 168.75 倍边际斜率跃升、供给方扣摩擦高息红利与 100% 流动性挤兑，以及循环贷边际利差反转、连续复利侵蚀健康因子与脱锚清算边界，并内置双交互模拟器。 双斜率利率模型 kink拐点 高息红利 循环贷反噬 aave v3">
+          <div class="post-meta">
+            <span>DAY 005</span>
+            <span>·</span>
+            <span>2026-12-26</span>
+            <span>·</span>
+            <span>约 8 分钟</span>
+            <span class="badge badge-blue">借贷与清算</span>
+            <span class="badge badge-green">交互实验：可调拐点双斜率利率曲线模拟器 + 存借利差/循环贷净年化与拐点爆仓测算器</span>
+          </div>
+          <h2>DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬</h2>
+          <p>基于 Aave V3、Compound V3 与 Fraxlend 合约源码，以 90% 模拟拐点为例拆解拐点前后 168.75 倍边际斜率跃升、供给方扣摩擦高息红利与 100% 流动性挤兑，以及循环贷边际利差反转、连续复利侵蚀健康因子与脱锚清算边界，并内置双交互模拟器。</p>
+          <div class="tag-row"><span class="tag">#双斜率利率模型</span><span class="tag">#Kink拐点</span><span class="tag">#高息红利</span><span class="tag">#循环贷反噬</span><span class="tag">#Aave V3</span></div>
+        </a><a class="post-card" href="posts/2026-12-22-stablecoin-depeg-redemption-arbitrage.html" data-cat="稳定币与脱锚" data-search="稳定币脱锚与赎回套利底层：usdt/usdc 一级赎回机制、黑名单冻结与脱锚回归边界 稳定币与脱锚 拆解 tether $100,000 起赎门槛与 max($1,000, 0.1%) 阶梯底费、circle mint standard/express 分级、以太坊 usdt 单向拦截+销毁与 usdc 双向拦截合约差异，复盘 2022–2023 三次压力事件，并内置一级赎回现金流瀑布图与含尾险 ev 脱锚回归边界模拟器。 稳定币脱锚 一级赎回套利 usdt/usdc 黑名单冻结 脱锚回归边界">
           <div class="post-meta">
             <span>DAY 004</span>
             <span>·</span>
@@ -106,40 +119,40 @@
     </section>
 
     <section class="card" style="margin-top: 28px;">
-      <h2>近期 8 期实战预告（队列共 14 期）</h2>
+      <h2>近期 8 期实战预告（队列共 13 期）</h2>
       <p style="color: var(--muted); font-size: 0.9rem;">聚焦「底层机制 × 个人净收益提升与保本防割」，拒绝主观猜涨跌与行情喊单；推送前必经 Codex Astra High 独立复核。</p>
       <div class="backlog-list">
         <div class="backlog-item">
-              <strong>排期 #01 · DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬</strong>
-              <span>模块：借贷与清算 ｜ 拟配实验：可调拐点利用率利率曲线 + 存借利差/循环贷净年化与拐点爆仓模拟器</span>
-            </div><div class="backlog-item">
-              <strong>排期 #02 · 新币 Launchpool 与空投积分 EV 测算：扣除借币利息、磨损与机会成本后到底赚不赚？</strong>
+              <strong>排期 #01 · 新币 Launchpool 与空投积分 EV 测算：扣除借币利息、磨损与机会成本后到底赚不赚？</strong>
               <span>模块：事件与空投红利 ｜ 拟配实验：投入资金、预期 FDV、空投分配比例与借币对冲成本的期望年化（EV）灵敏度矩阵</span>
             </div><div class="backlog-item">
-              <strong>排期 #03 · 交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？</strong>
+              <strong>排期 #02 · 交易所暂停提币时的跨所价差陷阱：为什么看着 3% 价差却搬不回来？</strong>
               <span>模块：事件与黑天鹅微结构 ｜ 拟配实验：跨所价差、借币做空成本、停提币时长与保证金强平盈亏模拟器</span>
             </div><div class="backlog-item">
-              <strong>排期 #04 · 跨链流式换币（THORChain Streaming Swaps）：大单拆细如何制造跨链池再平衡价差？</strong>
+              <strong>排期 #03 · 跨链流式换币（THORChain Streaming Swaps）：大单拆细如何制造跨链池再平衡价差？</strong>
               <span>模块：跨链与路由 ｜ 拟配实验：单次大单滑点 vs 流式分片滑点与跨链池再平衡收益对比器</span>
             </div><div class="backlog-item">
-              <strong>排期 #05 · MEV 三明治攻击与尾随套利（Back-run）防割原理：滑点上限与私有 RPC 如何减少可避免的 MEV 损耗？</strong>
+              <strong>排期 #04 · MEV 三明治攻击与尾随套利（Back-run）防割原理：滑点上限与私有 RPC 如何减少可避免的 MEV 损耗？</strong>
               <span>模块：MEV与防割 ｜ 拟配实验：池深度、滑点容忍度、三明治抽水上限与私有内存池保护适用边界对比模拟器</span>
             </div><div class="backlog-item">
-              <strong>排期 #06 · 链上污点追踪（Taint Analysis）与冻 U/冻卡防线：FIFO、Poison 与 Haircut 模型如何判定资金风险？</strong>
+              <strong>排期 #05 · 链上污点追踪（Taint Analysis）与冻 U/冻卡防线：FIFO、Poison 与 Haircut 模型如何判定资金风险？</strong>
               <span>模块：安全与保本底层 ｜ 拟配实验：多跳转账在三种污点传导模型下的污染比例可视化演示器</span>
             </div><div class="backlog-item">
-              <strong>排期 #07 · Pendle PT/YT 固定收益拆分底层：以指定计价资产本位锁定固定收益与提前退出的隐含利率风险</strong>
+              <strong>排期 #06 · Pendle PT/YT 固定收益拆分底层：以指定计价资产本位锁定固定收益与提前退出的隐含利率风险</strong>
               <span>模块：结构性收益底层 ｜ 拟配实验：PT 折价到期本位锁定 APR、隐含利率变动贴现与提前退出盈亏模拟器</span>
             </div><div class="backlog-item">
-              <strong>排期 #08 · Uniswap V3 集中流动性 LP 真实收益账：手续费年化 vs 无常损失（IL）与 LVR 保本线</strong>
+              <strong>排期 #07 · Uniswap V3 集中流动性 LP 真实收益账：手续费年化 vs 无常损失（IL）与 LVR 保本线</strong>
               <span>模块：DEX与流动性 ｜ 拟配实验：价格区间 [Pa, Pb]、波动率、手续费档位与 LP 净盈亏平衡曲线</span>
+            </div><div class="backlog-item">
+              <strong>排期 #08 · 交割合约期限结构（Contango / Backwardation）与期现基差：基差锁定条件、保证金占用与到期收敛边界</strong>
+              <span>模块：衍生品微结构 ｜ 拟配实验：到期天数、交割溢价、双边摩擦与到期收敛本位锁定年化测算器</span>
             </div>
       </div>
     </section>
 
     <footer class="footer">
       <span>仅限非方向性底层机制与收益/损耗测算研究 · 不含主观喊单、投资建议与实盘接口</span>
-      <span>最近构建：2026-12-22 01:25 UTC</span>
+      <span>最近构建：2026-12-26 04:27 UTC</span>
     </footer>
   </div>
 

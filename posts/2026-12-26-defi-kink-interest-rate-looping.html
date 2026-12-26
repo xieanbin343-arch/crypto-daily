@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DAY 005 · DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬 — Crypto Edge Daily</title>
+  <meta name="description" content="基于 Aave V3 DefaultReserveInterestRateStrategyV2、ReserveLogic/MathUtils/ValidationLogic 与 Compound V3 Comet 合约源码，以 90% 模拟拐点为例拆解拐点前后 168.75 倍边际斜率跃升、供给方扣摩擦高息红利与 100% 利用率取款挤兑，以及循环贷边际利差反转、连续复利侵蚀健康因子与脱锚清算边界，并内置 2 个纯浏览器交互模拟器。" />
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <a class="brand" href="../index.html"><span class="brand-dot"></span>Crypto Edge Daily</a>
+      <div class="nav-meta">
+        <a href="../index.html">← 返回全部期数</a>
+        <span>DAY 005 · 2026-12-26</span>
+      </div>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <div class="post-meta">
+          <span>DAY 005</span>
+          <span>·</span>
+          <span>2026-12-26</span>
+          <span class="badge badge-blue">借贷与清算</span>
+          <span class="badge badge-green">含 2 个交互模拟器</span>
+        </div>
+        <h1>DeFi 借贷双斜率利率模型（Kink 拐点）：以 90% 模拟拐点为例拆解高息红利与循环贷反噬</h1>
+        <p class="article-lead">DeFi 借贷池并不存在「无上限廉价资金」。当资金池利用率 <code>U</code> 跨过 <code>optimalUsageRatio</code>（以 <code>90%</code> 模拟拐点为例）时，智能合约自动从平缓的 <code>Slope₁</code> 切换至陡峭的 <code>Slope₂</code> 惩罚斜率——同样一次 <code>+1%</code> 的利用率抬升，借款利率增幅可瞬间放大上百倍。这一拐点一方面为无杠杆供给方创造短期高息红利，另一方面却让高倍循环贷在数小时内从正利差倒挂为负利差，并经复利滚债与平仓折价触发连锁清算。</p>
+      </div>
+
+      <section class="card">
+        <h2>30 秒核心结论</h2>
+        <div class="callout">
+          <ul>
+            <li><strong>收益与损耗从哪来</strong>：双斜率模型的核心是用价格强制保留取款缓冲流动性。当事件借币、大户抽资或循环贷堆高将利用率 <code>U</code> 推过拐点 <code>U_opt</code> 时，<code>Slope₂</code> 强制拉高借款利率 <code>R_b(U)</code>，并经 <code>R_s(U) = R_b(U)·U·(1 - RF)</code> 传导至供给端，形成<strong>无杠杆存款人的短期高息红利</strong>（损耗来自协议储备抽水 <code>RF</code>、进出链上 Gas/跨链费与高息快速均值回归）。对<strong>循环贷（Looping）</strong>而言，正常区间赚取的是 <code>L·y_col - (L - 1)·R_b(U)</code> 的杠杆利差，但损耗来自开平仓往返滑点/闪电贷费、拐点后 <code>R_b(U)</code> 击穿 <code>y_col</code> 带来的多倍负利差、抵押品二级折价 <code>δ</code>，以及债务连续复利对健康因子 <code>HF</code> 的持续侵蚀。</li>
+            <li><strong>扣摩擦后的真实净收益怎么算</strong>：
+              ① <strong>供给方（持仓 <code>T</code> 天，固定 <code>U</code> 假设）</strong>：超额净利 <code>Π_sup_net = K·R_s(U)·(T/365) - Fee_fixed - K·r_opp·(T/365)</code>，只有当持续天数超过回本天数 <code>T_be = Fee_fixed / [K·(R_s(U) - r_opp)/365]</code> 且未遇 100% 挤兑时，追高息才真正赚到超额收益；
+              ② <strong>循环贷（自有本金 <code>K</code>、杠杆 <code>L</code>、持仓 <code>T</code> 天、退出折价 <code>δ</code>）</strong>：总抵押 <code>C₀ = L·K</code>、总借款 <code>D₀ = (L - 1)·K</code>，按连续复利计息并计入退出折价 <code>(1 - δ)</code> 与往返交易摩擦 <code>Cost_fric = (L - 1)·K·s_rt + Fee_gas</code> 后，真实净利 <code>Π_loop(T) = C₀·(1 - δ)·e^(y_col·T/365) - D₀·e^(R_b·T/365) - K - Cost_fric</code>。须严格区分三条红线：<strong>边际反噬线 <code>R_b = y_col</code></strong>（超过即每加 1 倍杠杆都在亏钱，且 <code>HF(t)</code> 开始衰减）、<strong>瞬时毛收益归零线 <code>R_b = y_col·L/(L - 1)</code></strong>（未扣摩擦与折价）以及<strong><code>T</code> 天扣摩擦净收益归零线</strong>（令 <code>Π_loop(T) = 0</code> 的实际利用率阈值）。</li>
+            <li><strong>什么条件下会亏本、被锁死或爆仓</strong>：三条硬红线——① <strong>100% 利用率取款挤兑</strong>：池内原有可取现金归零时，老存款无法立即足额赎回，新注入资金也可能被排队提款或新借贷瞬间吸干；② <strong>小额短追高息被 Gas 倒挂</strong>：高利用率往往仅持续数小时至数天，小资金在主网高 Gas 下进出极易净亏；③ <strong>拐点暴走 + 抵押品脱锚双杀</strong>：一旦 <code>R_b(U) &gt; y_col</code>，健康因子按 <code>HF(t) = HF(0)·e^((y_col - R_b)·t/365)</code> 指数衰减；按 Aave V3 合约规则，只要 <code>HF &lt; 1</code> 即进入可清算状态，若集中平仓再叠加抵押品二级折价 <code>δ</code>，高杠杆仓位往往在持仓结束前就被提前击穿清算。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>1. 双斜率合约公式拆解与三大主流协议对照</h2>
+        <p>以以太坊最大借贷协议 <strong>Aave V3</strong> 现行策略合约 <a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/misc/DefaultReserveInterestRateStrategyV2.sol" target="_blank" rel="noopener"><code>DefaultReserveInterestRateStrategyV2.sol</code></a> 为基准，链上利率完全由利用率 <code>U</code> 分段决定（合约内部以 <code>RAY = 10²⁷</code> 精度运算，参数配置区间限定 <code>MIN_OPTIMAL_POINT = 1%</code> 至 <code>MAX_OPTIMAL_POINT = 99%</code>）：</p>
+
+        <div class="formula-box">
+          1. 借贷利用率（无坏账未备付 unbacked = 0 时 U_supply = U_borrow = U；新增存款 K 会直接计入可用流动性，使利用率降至 D/(D+K)）：<br />
+          &nbsp;&nbsp;&nbsp;U = TotalDebt / (AvailableLiquidity + TotalDebt)<br />
+          2. 分段双斜率借款名义年化利率 R_b(U)：<br />
+          &nbsp;&nbsp;&nbsp;• U ≤ U_opt（缓坡段）：R_b(U) = R_base + Slope₁ · (U / U_opt)<br />
+          &nbsp;&nbsp;&nbsp;• U &gt; U_opt（惩罚段）：R_b(U) = R_base + Slope₁ + Slope₂ · ((U - U_opt) / (1 - U_opt))<br />
+          3. 拐点前后边际斜率对比（每抬升 1% 利用率对应的借款利率增量）：<br />
+          &nbsp;&nbsp;&nbsp;• 拐点前：dR_b / dU = Slope₁ / U_opt　　• 拐点后：dR_b / dU = Slope₂ / (1 - U_opt)<br />
+          &nbsp;&nbsp;&nbsp;▶ 以 90% 模拟拐点、Slope₁ = 4%、Slope₂ = 75% 为例：拐点前每 +1% 利用率仅升 0.0444%，拐点后每 +1% 飙升 7.50%，<strong>拐点前后边际斜率相差 168.75 倍</strong>！<br />
+          4. 供给方（存款人）名义年化利率 R_s(U) 与协议抽水：<br />
+          &nbsp;&nbsp;&nbsp;R_s(U) = R_b(U) · U_supply · (1 - RF)　　（RF = Reserve Factor，常见稳定币为 10%）<br />
+          5. 合约复利放大效应（ReserveLogic.sol + MathUtils.sol）：<br />
+          &nbsp;&nbsp;&nbsp;• 借款索引更新调用 calculateCompoundedInterest（三阶泰勒展开 1 + x + x²/2 + x³/6 近似 e^x，有效年化 APY_b ≈ e^(R_b) - 1）；<br />
+          &nbsp;&nbsp;&nbsp;• 存款索引在单次间隔内调用 calculateLinearInterest（1 + R_s·Δt/T_y），随每次池状态交互并入 liquidityIndex 复利。<br />
+          &nbsp;&nbsp;&nbsp;▶ 当拐点以上 R_b 达到 60% 名义 APR 时，连续复利有效年化 APY_b 高达 82.2%（多出 +22.2 个百分点）！
+        </div>
+
+        <h3>三大主流借贷协议利率曲线机制差异</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>对比维度</th>
+                <th>Aave V3（<code>DefaultReserveInterestRateStrategyV2</code>）</th>
+                <th>Compound V3（<code>CometWithExtendedAssetList</code>）</th>
+                <th>Fraxlend（<code>VariableInterestRate.sol</code>）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>曲线结构</strong></td>
+                <td>瞬时单拐点双斜率：由 <code>optimalUsageRatio</code>、<code>Slope₁</code>、<code>Slope₂</code> 定义借款曲线，存款利率按 <code>U·(1 - RF)</code> 绑定推导</td>
+                <td><strong>存借解耦独立双曲线</strong>：分别配置 <code>supplyKink</code> 与 <code>borrowKink</code>，各自拥有独立的每秒基率、低斜率与高斜率</td>
+                <td><strong>时间加权动态斜率</strong>：设目标利用率带宽 <code>[MIN_TARGET_UTIL, MAX_TARGET_UTIL]</code>（常见 75%–85%）与半衰期 <code>RATE_HALF_LIFE</code></td>
+              </tr>
+              <tr>
+                <td><strong>拐点参数定义差异</strong></td>
+                <td><code>Slope₁</code> 是 <code>[0, U_opt]</code> 区间总增量（除以 <code>U_opt</code>）；<code>Slope₂</code> 是 <code>[U_opt, 1]</code> 区间总增量（除以 <code>1 - U_opt</code>），最高借款利率直接等于 <code>R_base + Slope₁ + Slope₂</code></td>
+                <td>每秒斜率直接乘以 <code>u</code> 与 <code>(u - kink)</code>（见 <code>getBorrowRate</code> / <code>getSupplyRate</code>），不通过固定 <code>RF</code> 绑定存款端</td>
+                <td>当 <code>U &gt; MAX_TARGET_UTIL</code> 时，满载基准利率按利用率偏离平方与时间间隔 <code>Δt</code> 持续上调（在持续 100% 利用率与 12h 半衰期下理论每 12h 翻倍，上限由 <code>MAX_FULL_UTIL_RATE</code> 封顶）</td>
+              </tr>
+              <tr>
+                <td><strong>高利用率响应特征</strong></td>
+                <td>即时跳变至 <code>Slope₂</code> 区间，但只要 <code>U</code> 稳定在某值，名义利率不再随时间继续指数攀升；Risk Steward 可在边界内微调参数</td>
+                <td>存借利差可由治理独立定价，拐点以上同样瞬间拉高借贷惩罚，减少存款人挤兑</td>
+                <td>对长期卡死 100% 利用率的大额仓位施加强制时间惩罚，逼迫借款人快速还债</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>循环贷（Looping）真实净收益、三条红线与健康因子清算边界</h3>
+        <p>设自有本金 <code>K</code>、目标杠杆倍数 <code>L ≥ 1</code>，则总抵押品价值 <code>C₀ = L·K</code>、总借款债务 <code>D₀ = (L - 1)·K</code>，初始借贷比 <code>LTV₀ = (L - 1) / L</code>。记抵押品底层生息年化为 <code>y_col</code>、协议清算阈值为 <code>LT</code>、抵押品相对借款资产的折价冲击为 <code>δ</code>（正常无脱锚时 <code>δ = 0</code>），往返开平仓滑点与闪电贷/DEX 综合摩擦率为 <code>s_rt</code>，杠杆开平仓固定 Gas 合计 <code>Fee_gas</code>（仅在 <code>L &gt; 1</code> 时计入）：</p>
+        <div class="formula-box">
+          1. 瞬时名义杠杆毛年化（未扣开平仓摩擦与退出折价）：<br />
+          &nbsp;&nbsp;&nbsp;APR_loop_gross = L · y_col - (L - 1) · R_b(U) = y_col + (L - 1) · (y_col - R_b(U))<br />
+          2. 持仓 T 天扣摩擦且计入折价 δ 持续至退出的真实净利（Cost_fric = (L - 1)·K·s_rt + Fee_gas）：<br />
+          &nbsp;&nbsp;&nbsp;Π_loop(T) = C₀ · (1 - δ) · e^(y_col · T / 365) - D₀ · e^(R_b(U) · T / 365) - K - Cost_fric<br />
+          &nbsp;&nbsp;&nbsp;折合持仓净年化（摊销一次性摩擦，非永续复利）：APR_loop_net = (Π_loop(T) / K) · (365 / T)<br />
+          &nbsp;&nbsp;&nbsp;※ 说明：二级市场退出按成交折价 (1 - δ) 结算，而链上清算检查（GenericLogic.sol）以协议预言机估值为准；本模拟器保守地将同一压力折价 δ 同时施加于清算估值与退出净值。<br />
+          3. 必须严格区分的三条利用率红线（L &gt; 1）：<br />
+          &nbsp;&nbsp;&nbsp;• <strong>边际反噬线 U_invert</strong>：R_b(U) = y_col → 越过即每多加 1 倍杠杆都在亏钱，且 HF(t) 开始衰减；<br />
+          &nbsp;&nbsp;&nbsp;• <strong>瞬时毛收益归零线 U_gross0</strong>：R_b(U) = y_col · L / (L - 1) → 未扣摩擦/折价前的瞬时毛年化归零；<br />
+          &nbsp;&nbsp;&nbsp;• <strong>T 天扣摩擦净收益归零线 U_net0</strong>：令 Π_loop(T) = 0 解出临界借款利率 R_b* = (365/T)·ln([C₀·(1-δ)·e^(y_col·T/365) - K - Cost_fric] / D₀) 再反查利用率。<br />
+          4. 健康因子初始值与 Aave V3 严格清算边界（ValidationLogic.sol 要求 HF &lt; 1 方可清算）：<br />
+          &nbsp;&nbsp;&nbsp;HF(0) = (C₀ · (1 - δ) · LT) / D₀ = (L / (L - 1)) · (1 - δ) · LT<br />
+          &nbsp;&nbsp;&nbsp;HF(t) = HF(0) · e^((y_col - R_b(U)) · t / 365)　　（t 单位：天）<br />
+          &nbsp;&nbsp;&nbsp;• 若 HF(0) &lt; 1：已进入可清算状态（t_liq = 0 天，实际是否成交还受清算机器人竞价与 Gas 影响）；<br />
+          &nbsp;&nbsp;&nbsp;• 若 HF(0) = 1：恰好触及清算临界线（暂未满足 HF &lt; 1，但缓冲为 0%，任何微小利率倒挂或折价即触发可清算）；<br />
+          &nbsp;&nbsp;&nbsp;• 若 HF(0) &gt; 1 且 R_b(U) &gt; y_col：触线倒计时 t_liq = 365 · ln(HF(0)) / (R_b(U) - y_col) 天；若 t_liq &lt; T，则 T 天期末净值仅为「假设未被清算的理论值」。
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. 交互模拟器 ①：可调拐点双斜率利率曲线与供给方高息红利测算器</h2>
+        <p>默认以 <code>90%</code> 模拟拐点（<code>Slope₁ = 4%</code>、<code>Slope₂ = 75%</code>、<code>RF = 10%</code>）展示拐点前后的利率跃升。切换下方场景或拖动利用率 <code>U</code> 跨过 <code>U_opt</code>，观察借款名义 APR 与复利 APY 分化、供给方扣摩擦真实超额净利与回本天数（固定 <code>U</code> 假设），以及逼近 <code>100%</code> 时的取款挤兑告警。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>快速场景预设（同步联动模拟器 ②）</span>
+              <span class="control-val" id="valPreset">90% 拐点健康态</span>
+            </div>
+            <select id="inPreset">
+              <option value="healthy_88" selected>基准 90% 拐点 · 88% 健康态（缓坡正利差）</option>
+              <option value="kink_95">拐点突破 95% · 供给高息红利 vs 8x 循环贷反噬</option>
+              <option value="merge_99">极端 99% 借币潮 · 类似合并窗口高压情景</option>
+              <option value="small_gas_trap">边界反例：小额 $3,000 追 2 天高息被 Gas 倒挂</option>
+              <option value="lock_100_liq">边界反例：100% 流动性挤兑 + 10x 脱锚可清算</option>
+              <option value="custom">自定义手动调节</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>最佳利用率拐点 U_opt (Kink)</span>
+              <span class="control-val" id="valKink">90%</span>
+            </div>
+            <input type="range" id="inKink" min="50" max="98" step="1" value="90" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>当前池利用率 U</span>
+              <span class="control-val" id="valUtil">88.0%</span>
+            </div>
+            <input type="range" id="inUtil" min="0" max="100" step="0.5" value="88" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>基础借款利率 R_base</span>
+              <span class="control-val" id="valBase">0.00%</span>
+            </div>
+            <input type="range" id="inBase" min="0" max="5" step="0.25" value="0" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>拐点前缓斜率 Slope₁</span>
+              <span class="control-val" id="valSlope1">4.0%</span>
+            </div>
+            <input type="range" id="inSlope1" min="1" max="15" step="0.5" value="4" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>拐点后陡斜率 Slope₂</span>
+              <span class="control-val" id="valSlope2">75%</span>
+            </div>
+            <input type="range" id="inSlope2" min="20" max="200" step="5" value="75" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>协议储备抽水 Reserve Factor</span>
+              <span class="control-val" id="valRf">10%</span>
+            </div>
+            <input type="range" id="inRf" min="0" max="50" step="1" value="10" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>供给方投入本金 K_sup</span>
+              <span class="control-val" id="valSupCap">$100,000</span>
+            </div>
+            <input type="range" id="inSupCap" min="1000" max="500000" step="1000" value="100000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>持仓 / 高息持续天数 T</span>
+              <span class="control-val" id="valDays">7 天</span>
+            </div>
+            <input type="range" id="inDays" min="1" max="90" step="1" value="7" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>供给进出固定成本 Fee_fixed（Gas+桥）</span>
+              <span class="control-val" id="valFixedFee">$25</span>
+            </div>
+            <input type="range" id="inFixedFee" min="0" max="300" step="5" value="25" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>常规池 / 无风险机会成本 r_opp</span>
+              <span class="control-val" id="valOpp">3.5%</span>
+            </div>
+            <input type="range" id="inOpp" min="0" max="15" step="0.5" value="3.5" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">借款名义 APR / 连续复利 APY</div>
+            <div class="kpi-num" id="kpiBorrowRate">计算中...</div>
+            <div class="kpi-sub" id="kpiBorrowSub">加载默认模拟参数</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">供给方存款利率 R_s(U)</div>
+            <div class="kpi-num" id="kpiSupplyRate">计算中...</div>
+            <div class="kpi-sub" id="kpiSupplySub">加载默认模拟参数</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">供给方 T 天扣摩擦超额净利</div>
+            <div class="kpi-num" id="kpiSupNet">计算中...</div>
+            <div class="kpi-sub" id="kpiSupNetSub">加载默认模拟参数</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">池内原有剩余可取流动性 (1 - U)</div>
+            <div class="kpi-num" id="kpiLiqBuf">计算中...</div>
+            <div class="kpi-sub" id="kpiLiqBufSub">加载默认模拟参数</div>
+          </div>
+        </div>
+
+        <div id="supplyBanner" class="callout"></div>
+
+        <div class="canvas-wrap">
+          <canvas id="rateCanvas" width="880" height="290"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. 交互模拟器 ②：循环贷（Looping）扣摩擦净年化、三条红线与拐点清算测算器</h2>
+        <p>承接上方利率曲线参数（<code>U_opt</code>、<code>Slope₁</code>、<code>Slope₂</code>、当前利用率 <code>U</code> 与持仓天数 <code>T</code>），量化杠杆循环贷在正常态、脱锚冲击态与拐点突破态下的真实净收益、三条利用率红线（<code>U_invert</code>、<code>U_gross0</code>、<code>U_net0</code>）以及健康因子触线倒计时。</p>
+
+        <div class="sim-grid">
+          <div class="control">
+            <div class="control-head">
+              <span>循环贷自有本金 K_loop</span>
+              <span class="control-val" id="valLoopCap">$50,000</span>
+            </div>
+            <input type="range" id="inLoopCap" min="5000" max="500000" step="5000" value="50000" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>目标循环杠杆倍数 L（对应 LTV₀）</span>
+              <span class="control-val" id="valLev">5.0x (LTV 80.0%)</span>
+            </div>
+            <input type="range" id="inLev" min="1" max="15" step="0.5" value="5" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>抵押品基础生息年化 y_col</span>
+              <span class="control-val" id="valColYield">6.5%</span>
+            </div>
+            <input type="range" id="inColYield" min="0" max="25" step="0.5" value="6.5" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>协议清算阈值 LT（含 E-Mode）</span>
+              <span class="control-val" id="valLt">93%</span>
+            </div>
+            <input type="range" id="inLt" min="70" max="97" step="1" value="93" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>杠杆开平仓往返滑点 + 闪电贷/DEX 费 s_rt</span>
+              <span class="control-val" id="valLoopSlip">0.12%</span>
+            </div>
+            <input type="range" id="inLoopSlip" min="0" max="2" step="0.02" value="0.12" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>杠杆开平仓链上固定 Gas 费 Fee_gas</span>
+              <span class="control-val" id="valLoopGas">$35</span>
+            </div>
+            <input type="range" id="inLoopGas" min="0" max="300" step="5" value="35" />
+          </div>
+          <div class="control">
+            <div class="control-head">
+              <span>抵押品折价 / 脱锚冲击 δ（同步计入退出净值与 HF）</span>
+              <span class="control-val" id="valDepeg">0.0%</span>
+            </div>
+            <input type="range" id="inDepeg" min="0" max="15" step="0.5" value="0" />
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">瞬时名义毛年化 / T 天扣摩擦净收益</div>
+            <div class="kpi-num" id="kpiLoopApr">计算中...</div>
+            <div class="kpi-sub" id="kpiLoopNetSub">加载默认模拟参数</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">边际反噬线 U_invert（毛/净归零线）</div>
+            <div class="kpi-num" id="kpiInvertUtil">计算中...</div>
+            <div class="kpi-sub" id="kpiZeroUtilSub">加载默认模拟参数</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">当前初始健康因子 HF(0)</div>
+            <div class="kpi-num" id="kpiHf">计算中...</div>
+            <div class="kpi-sub" id="kpiHfSub">加载默认模拟参数</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">纯利率漂移触及清算线倒计时 t_liq</div>
+            <div class="kpi-num" id="kpiTliq">计算中...</div>
+            <div class="kpi-sub" id="kpiTliqSub">加载默认模拟参数</div>
+          </div>
+        </div>
+
+        <div id="loopBanner" class="callout"></div>
+
+        <div class="canvas-wrap">
+          <canvas id="loopCanvas" width="880" height="295"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. 真实历史事件与链上压力测试复盘</h2>
+        <p>过去几轮加密周期中，三次最具代表性的高利用率压力事件分别检验了「存款流出推动 100% 挤兑」「时间加权惩罚曲线」与「生息稳定币循环贷推高基准利用率」三种不同的风险路径：</p>
+        <ol>
+          <li><strong>2022 年 9 月以太坊合并（The Merge）窗口：先暂停新增借贷，仍遇存款流出推至 100% 利用率</strong>：合并前夕，市场预期借入现货 ETH 可博取潜在 PoW 分叉币（ETHW），Aave 社区为预防高利用率阻碍清算并冲击 stETH/ETH 递归循环贷，于 9 月 6 日通过并于 <strong>2022 年 9 月 7 日</strong>执行 Aave Governance V2 提案 <a href="https://governance-v2.aave.com/governance/proposal/97/" target="_blank" rel="noopener"><strong>AIP-97</strong></a>，调用 <code>disableBorrowingOnReserve</code> 提前暂停 Aave V2 的 ETH 新增借贷（保留还款与提款）。然而，暂停新增借贷并未阻止原有存款人撤资——随后存款流出依然将 WETH 池利用率推升至 <code>100%</code> 附近并伴随高借款利率脉冲（详见 AFT 2023 链上实证研究复盘），说明即使关闭新增借款入口，单靠供给端撤资同样能把存量池推过拐点并锁死流动性。</li>
+          <li><strong>2023 年 7–8 月 Curve CRV 流动性危机与 Fraxlend 时间加权利率惩罚</strong>：2023 年 7 月 30 日 Curve 遭遇 Vyper 重入漏洞后，CRV 价格承压，创始人 Michael Egorov 在多个借贷协议上的大额 CRV 抵押仓位引发集中撤资，其中 <strong>Fraxlend CRV/FRAX</strong> 池利用率打满至 <code>100%</code>。与 Aave 瞬时静态双斜率不同，Fraxlend <a href="https://github.com/FraxFinance/fraxlend/blob/main/src/contracts/VariableInterestRate.sol" target="_blank" rel="noopener"><code>VariableInterestRate.sol</code></a> 依据利用率偏离目标区间（该池目标 75%–85%）的平方与更新时间间隔 <code>Δt</code> 持续上调满载利率；在持续 100% 利用率与 12 小时半衰期的压力推演下，理论借款利率每 12 小时翻倍并指向 <code>10,000%</code> 合约封顶上限。该时间惩罚机制显著抬升了实际持债成本，迫使借款人通过 OTC 折价售出 CRV 加速还债，才将利用率拉回安全区间（须区分「持续满载压力推演上限」与「实际观测到的阶段峰值利率」）。</li>
+          <li><strong>2024–2025 年生息稳定币循环贷潮与 Aave V3 稳定币高利用率常态</strong>：2024 年起至 2025 年 8 月，以 <code>sUSDe</code> / Pendle PT 为抵押循环借入稳定币的策略将链上稳定币资金需求推至高位。据 <a href="https://governance.aave.com/t/chaos-labs-risk-stewards-stablecoin-interest-rate-adjustment-on-aave-v3-08-14-25/22930" target="_blank" rel="noopener">Chaos Labs 2025 年 8 月 14 日 Risk Steward 调参报告</a>披露的当期链上数据，Aave V3 以太坊核心市场中 <code>USDT</code> 利用率多数时间高于 <code>80%</code>，<code>USDC</code> 利用率多数时间高于 <code>85%</code> 并多次逼近 <code>90%</code>。在此高基线之上做压力模拟可见：一旦底层收益压缩或大额撤资令利用率再上移 <code>2–5</code> 个百分点跨过 <code>90%</code> 拐点，<code>Slope₂</code> 便会将借款利率迅速推向双位数区间，使高倍循环贷从正利差切换为深度负利差并触发集中平仓。</li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <h2>5. 实战翻车暗雷与保本底线清单</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>翻车暗雷场景</th>
+                <th>底层亏本或被锁死/清算机制</th>
+                <th>保本与风控最低底线</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>供给方只看界面峰值 APY 追入，忽视 100% 流动性挤兑</strong></td>
+                <td>当池内原有可取现金归零（<code>U = 100%</code>）时，老存款无法立即足额赎回；虽然按合约公式新增一笔存款 <code>K</code> 会即时增加可用现金并将利用率降至 <code>D/(D+K)</code>，但在挤兑窗口下，这笔新注入现金极易被排队提款或新借款迅速消耗，导致后入资金同样陷入赎回困难。</td>
+                <td>追高息前先查链上可取流动性和大额借款人健康度；严禁投入随时需用的刚性资金，单池占比设上限并避开存在单一劣质长尾抵押品（易出坏账）的孤立池。</td>
+              </tr>
+              <tr>
+                <td><strong>小资金短周期追高，被固定 Gas 与均值回归反杀</strong></td>
+                <td>高利用率脉冲常在套利资金涌入或大户还债后数小时内回落至 <code>U_opt</code> 之下；小资金在主网高 Gas 期间进出，固定摩擦远超几天内的超额利息差。</td>
+                <td>先用模拟器 ① 测算回本天数 <code>T_be</code>，确保预期高息持续窗口显著长于 <code>T_be</code>，否则放弃主网小额追高或优先考察低 Gas L2 市场（同时核查 L2 池深度）。</td>
+              </tr>
+              <tr>
+                <td><strong>用「瞬时毛年化仍为正」麻痹自己，忽视 <code>R_b &gt; y_col</code> 与扣费净亏</strong></td>
+                <td>即使瞬时毛年化 <code>L·y_col - (L - 1)·R_b &gt; 0</code>，一方面短持仓可能早已被开平仓摩擦吃光净利，另一方面只要 <code>R_b &gt; y_col</code>，债务增速就快于抵押品增速，<code>HF(t)</code> 会单调滑向 <code>1.0</code>。</td>
+                <td>同时监控 <strong><code>U_invert</code>（边际反噬线）</strong> 与 <strong><code>U_net0</code>（扣摩擦净归零线）</strong>；在池利用率逼近 <code>U_opt - 2%</code> 时即预设自动降杠杆或平仓触发条件。</td>
+              </tr>
+              <tr>
+                <td><strong>高倍 E-Mode 循环贷未计入平仓折价 <code>δ</code> 与复利加速</strong></td>
+                <td>在 <code>93%–95%</code> 清算阈值下开 <code>10x</code> 杠杆时，初始 <code>HF(0)</code> 仅约 <code>1.03–1.06</code>；一旦全市场同向平仓导致抵押品二级折价 <code>3%–5%</code>，不仅直接冲击退出净值，若预言机同步跟跌还会直接击穿 <code>HF &lt; 1</code> 并损失清算罚金。</td>
+                <td>留足对抗极端脱锚的 <code>HF</code> 安全垫（如压力测试 <code>δ = 3%–5%</code> 后 <code>HF</code> 仍明显大于 <code>1.05</code>），并按往返滑点与折价后的真实净值核算，绝不在 <code>U &gt; U_opt</code> 边缘满杠杆运行。</td>
+              </tr>
+              <tr>
+                <td><strong>误判治理与 Risk Steward 调参对曲线斜率的影响</strong></td>
+                <td>Aave V3 Risk Steward 可在授权边界内调整 <code>U_opt</code>、<code>Slope₁</code> 与 <code>Slope₂</code>（而暂停借贷如历史 V2 的 AIP-97 则属于完整治理提案）。保持 <code>Slope₂</code> 不变时，<strong>下调 <code>U_opt</code></strong> 会使惩罚区提前触发、抬升中间利用率处的借款利率，但分母 <code>1 - U_opt</code> 变大反而降低拐点后的边际斜率；反之<strong>上调 <code>U_opt</code></strong> 会压缩分母 <code>1 - U_opt</code>，令拐点后边际斜率更加陡峭。</td>
+                <td>持续关注协议治理提案与 Risk Steward 参数变更公告，不把历史静态曲线参数当作永久不变的常量。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>6. 核验来源与模型边界</h2>
+        <ul>
+          <li>官方协议合约源码、治理记录与研究：<a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/misc/DefaultReserveInterestRateStrategyV2.sol" target="_blank" rel="noopener">Aave V3 <code>DefaultReserveInterestRateStrategyV2.sol</code></a>（<code>calculateInterestRates</code> 分段双斜率、新增流动性计入、<code>MIN_OPTIMAL_POINT = 1%</code>、<code>MAX_OPTIMAL_POINT = 99%</code>）、<a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/protocol/libraries/logic/ReserveLogic.sol" target="_blank" rel="noopener"><code>ReserveLogic.sol</code></a>（存款线性单步 / 借款复利索引更新）、<a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/protocol/libraries/math/MathUtils.sol" target="_blank" rel="noopener"><code>MathUtils.sol</code></a>（三阶多项式复利展开）、<a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/protocol/libraries/logic/ValidationLogic.sol" target="_blank" rel="noopener"><code>ValidationLogic.sol</code></a>（清算条件严格要求 <code>HF &lt; 1</code>）、<a href="https://github.com/aave-dao/aave-v3-origin/blob/main/src/contracts/protocol/libraries/logic/GenericLogic.sol" target="_blank" rel="noopener"><code>GenericLogic.sol</code></a>（协议预言机计价计算健康因子）、<a href="https://aave.com/docs" target="_blank" rel="noopener">Aave 官方文档</a>、<a href="https://governance-v2.aave.com/governance/proposal/97/" target="_blank" rel="noopener">Aave Governance V2 AIP-97 提案原文</a>、<a href="https://governance.aave.com/t/chaos-labs-risk-stewards-stablecoin-interest-rate-adjustment-on-aave-v3-08-14-25/22930" target="_blank" rel="noopener">Chaos Labs 2025-08-14 Aave V3 稳定币利率调整报告</a>、<a href="https://github.com/compound-finance/comet/blob/main/contracts/CometWithExtendedAssetList.sol" target="_blank" rel="noopener">Compound V3 <code>CometWithExtendedAssetList.sol</code></a> 与 <a href="https://docs.compound.finance/" target="_blank" rel="noopener">Compound III 官方文档</a>，以及 <a href="https://github.com/FraxFinance/fraxlend/blob/main/src/contracts/VariableInterestRate.sol" target="_blank" rel="noopener">Fraxlend <code>VariableInterestRate.sol</code></a>。</li>
+          <li><strong>模型边界与声明</strong>：本页全部计算在浏览器本地静态执行，不含实盘交易接口、私钥或资金操作，不构成投资建议。两个模拟器作以下简化说明：① 默认参数（<code>90%</code> 拐点、<code>Slope₁ = 4%</code>、<code>Slope₂ = 75%</code>、<code>RF = 10%</code>）为教学基准参数，实际 Aave V3 各资产参数随治理与 Risk Steward 定期变动，请以实时链上合约查询为准；② 模拟器 ① 假定 <code>unbacked = 0</code> 且持仓期 <code>T</code> 内池利用率 <code>U</code> 保持恒定（未模拟供给方大额存入 <code>K</code> 自身将利用率从 <code>U</code> 稀释为 <code>D/(D+K)</code> 的反馈），供给端毛息按名义单利 <code>K·R_s(U)·T/365</code> 保守估算；③ 模拟器 ② 假定抵押品收益 <code>y_col</code> 与借款利率 <code>R_b(U)</code> 在 <code>T</code> 天内按连续复利稳态演化，并将抵押品折价 <code>δ</code> 同步施加于协议健康因子估值与期末退出净值（现实中链上清算以预言机喂价为准、退出滑点以二级市场深度为准，二者在短时脱锚期可能偏离）；④ 当 <code>t_liq &lt; T</code>（利率漂移在持仓结束前已触及清算线）或 <code>HF(0) &lt; 1</code> 时，页面展示的 <code>T</code> 天净利明确标为「假设未被清算的理论外推值」，未叠加清算罚金与强制平仓滑点；⑤ <code>L = 1.0x</code> 模式不承担借款利率风险，但仍承担抵押品本身脱锚、智能合约及底层协议风险。</li>
+        </ul>
+      </section>
+    </article>
+
+    <footer class="footer">
+      <a href="../index.html">← 返回 Crypto Edge Daily 首页</a>
+      <span>DAY 005 · 每日 09:00 (Asia/Shanghai) 自动投产 · 经 Codex Astra High 复核</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const el = id => document.getElementById(id);
+      const ZERO_EPS = 1e-9;
+      const HF_EPS = 1e-12;
+
+      const PRESETS = {
+        healthy_88: {
+          label: '90% 拐点健康态',
+          kink: 90, util: 88, base: 0, slope1: 4, slope2: 75, rf: 10,
+          supCap: 100000, days: 7, fixedFee: 25, opp: 3.5,
+          loopCap: 50000, lev: 5.0, colYield: 6.5, lt: 93, loopSlip: 0.12, loopGas: 35, depeg: 0
+        },
+        kink_95: {
+          label: '95% 拐点突破',
+          kink: 90, util: 95, base: 0, slope1: 4, slope2: 75, rf: 10,
+          supCap: 100000, days: 7, fixedFee: 25, opp: 3.5,
+          loopCap: 50000, lev: 8.0, colYield: 6.5, lt: 93, loopSlip: 0.16, loopGas: 40, depeg: 0.5
+        },
+        merge_99: {
+          label: '99% 极端借币潮',
+          kink: 90, util: 99, base: 0, slope1: 3, slope2: 100, rf: 15,
+          supCap: 200000, days: 3, fixedFee: 60, opp: 3.0,
+          loopCap: 100000, lev: 6.0, colYield: 4.0, lt: 93, loopSlip: 0.24, loopGas: 80, depeg: 2.0
+        },
+        small_gas_trap: {
+          label: '小额 Gas 倒挂',
+          kink: 90, util: 92, base: 0, slope1: 4, slope2: 75, rf: 10,
+          supCap: 3000, days: 2, fixedFee: 45, opp: 3.5,
+          loopCap: 10000, lev: 4.0, colYield: 5.0, lt: 90, loopSlip: 0.20, loopGas: 50, depeg: 0
+        },
+        lock_100_liq: {
+          label: '100% 挤兑+可清算',
+          kink: 90, util: 100, base: 0, slope1: 4, slope2: 75, rf: 10,
+          supCap: 100000, days: 5, fixedFee: 30, opp: 3.5,
+          loopCap: 50000, lev: 10.0, colYield: 5.0, lt: 95, loopSlip: 0.26, loopGas: 60, depeg: 5.5
+        }
+      };
+
+      const sliderIds = [
+        'inKink', 'inUtil', 'inBase', 'inSlope1', 'inSlope2', 'inRf',
+        'inSupCap', 'inDays', 'inFixedFee', 'inOpp',
+        'inLoopCap', 'inLev', 'inColYield', 'inLt', 'inLoopSlip', 'inLoopGas', 'inDepeg'
+      ];
+
+      const rateCanvas = el('rateCanvas');
+      const rateCtx = rateCanvas.getContext('2d');
+      const loopCanvas = el('loopCanvas');
+      const loopCtx = loopCanvas.getContext('2d');
+
+      function setNumClass(node, cls) {
+        node.className = 'kpi-num' + (cls ? ' ' + cls : '');
+      }
+
+      function fmtUsd(v, digits) {
+        if (!Number.isFinite(v) || Math.abs(v) <= ZERO_EPS) return '$0';
+        const d = digits !== undefined ? digits : (Math.abs(v) < 100 ? 2 : 0);
+        return (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', {
+          minimumFractionDigits: d,
+          maximumFractionDigits: d
+        });
+      }
+
+      function fmtSignedUsd(v, digits) {
+        if (!Number.isFinite(v) || Math.abs(v) <= ZERO_EPS) return '$0';
+        const d = digits !== undefined ? digits : (Math.abs(v) < 100 ? 2 : 0);
+        return (v > 0 ? '+' : '-') + '$' + Math.abs(v).toLocaleString('en-US', {
+          minimumFractionDigits: d,
+          maximumFractionDigits: d
+        });
+      }
+
+      function fmtPct(v, digits = 2) {
+        if (!Number.isFinite(v) || Math.abs(v) <= 1e-12) return (0).toFixed(digits) + '%';
+        return (v * 100).toFixed(digits) + '%';
+      }
+
+      function fmtSignedPct(v, digits = 2) {
+        if (!Number.isFinite(v) || Math.abs(v) <= 1e-12) return (0).toFixed(digits) + '%';
+        return (v > 0 ? '+' : '-') + (Math.abs(v) * 100).toFixed(digits) + '%';
+      }
+
+      function fmtBreakevenDays(daysVal) {
+        if (daysVal === null || !Number.isFinite(daysVal)) return '无超额回本点';
+        if (daysVal <= ZERO_EPS) return '0.0 天';
+        return `${daysVal.toFixed(1)} 天`;
+      }
+
+      function fmtDuration(daysVal) {
+        if (daysVal < 1) return `${(daysVal * 24).toFixed(1)} 小时`;
+        return `${daysVal.toFixed(1)} 天`;
+      }
+
+      function evalRatesAt(u, p) {
+        const uClamped = Math.max(0, Math.min(1, u));
+        const uOpt = Math.max(0.01, Math.min(0.99, p.kink));
+        let rBorrow;
+        if (uClamped <= uOpt) {
+          rBorrow = p.base + p.slope1 * (uClamped / uOpt);
+        } else {
+          rBorrow = p.base + p.slope1 + p.slope2 * ((uClamped - uOpt) / (1 - uOpt));
+        }
+        const rBorrowApy = Math.exp(rBorrow) - 1;
+        const rSupply = rBorrow * uClamped * (1 - p.rf);
+        const rProtocolCut = rBorrow * uClamped * p.rf;
+        const slopeBefore = p.slope1 / uOpt;
+        const slopeAfter = p.slope2 / (1 - uOpt);
+        const slopeJump = slopeBefore > ZERO_EPS ? (slopeAfter / slopeBefore) : Infinity;
+        return {
+          u: uClamped,
+          rBorrow,
+          rBorrowApy,
+          rSupply,
+          rProtocolCut,
+          rAtKink: p.base + p.slope1,
+          rAtMax: p.base + p.slope1 + p.slope2,
+          aboveKink: uClamped > uOpt + 1e-12,
+          slopeBefore,
+          slopeAfter,
+          slopeJump
+        };
+      }
+
+      function utilForBorrowRate(targetRate, p) {
+        const uOpt = Math.max(0.01, Math.min(0.99, p.kink));
+        const rKink = p.base + p.slope1;
+        const rMax = rKink + p.slope2;
+        if (!Number.isFinite(targetRate)) return { status: 'no_solution', u: null };
+        if (targetRate < p.base - 1e-12) return { status: 'below_base', u: null };
+        if (targetRate <= rKink + 1e-12) {
+          if (p.slope1 <= ZERO_EPS) return { status: 'ok', u: 0 };
+          return { status: 'ok', u: Math.max(0, Math.min(uOpt, uOpt * (targetRate - p.base) / p.slope1)) };
+        }
+        if (targetRate <= rMax + 1e-12) {
+          if (p.slope2 <= ZERO_EPS) return { status: 'ok', u: uOpt };
+          return { status: 'ok', u: Math.max(uOpt, Math.min(1, uOpt + (1 - uOpt) * (targetRate - rKink) / p.slope2)) };
+        }
+        return { status: 'above_max', u: null };
+      }
+
+      function evalLoopAt(u, p) {
+        const rates = evalRatesAt(u, p);
+        const L = Math.max(1, p.lev);
+        const isLevered = L > 1 + 1e-9;
+        const k = Math.max(1, p.loopCap);
+        const c0 = L * k;
+        const d0 = (L - 1) * k;
+        const ltv0 = d0 / c0;
+        const tYears = p.days / 365;
+
+        const grossApr = L * p.colYield - (L - 1) * rates.rBorrow;
+        const frictionUsd = isLevered ? (d0 * p.loopSlip + p.loopGas) : 0;
+        // Apply persistent exit discount (1 - depeg) consistently to terminal collateral value
+        const cEnd = c0 * (1 - p.depeg) * Math.exp(p.colYield * tYears);
+        const dEnd = d0 * Math.exp(rates.rBorrow * tYears);
+        const netUsd = cEnd - dEnd - k - frictionUsd;
+        const netApr = (netUsd / k) * (365 / p.days);
+
+        const hf0 = !isLevered ? Infinity : ((c0 * (1 - p.depeg) * p.lt) / d0);
+        const hfMargin = Number.isFinite(hf0) ? (1 - 1 / hf0) : 1;
+        const carryInverted = isLevered && rates.rBorrow > p.colYield + 1e-12;
+
+        // Aave V3 ValidationLogic.sol strictly requires HF < 1 for liquidation
+        let hfState = 'no_debt';
+        let tLiqDays = null;
+        if (isLevered) {
+          if (hf0 < 1 - HF_EPS) {
+            hfState = 'liquidatable';
+            tLiqDays = 0;
+          } else if (Math.abs(hf0 - 1) <= HF_EPS) {
+            hfState = 'at_threshold';
+            tLiqDays = carryInverted ? 0 : null;
+          } else {
+            hfState = 'safe';
+            if (carryInverted) {
+              tLiqDays = (365 * Math.log(hf0)) / (rates.rBorrow - p.colYield);
+            }
+          }
+        }
+
+        const crossedBeforeExit = isLevered && (
+          hfState === 'liquidatable' ||
+          (hfState === 'at_threshold' && carryInverted) ||
+          (tLiqDays !== null && tLiqDays < p.days - 1e-9)
+        );
+
+        const invertSol = isLevered ? utilForBorrowRate(p.colYield, p) : { status: 'no_debt', u: null };
+        const grossZeroTargetRb = isLevered ? (p.colYield * L / (L - 1)) : Infinity;
+        const grossZeroSol = isLevered ? utilForBorrowRate(grossZeroTargetRb, p) : { status: 'no_debt', u: null };
+
+        // Exact T-day post-friction (and post-depeg) net break-even utilization solving Π_loop(T, U) = 0
+        let netZeroSol = { status: 'no_debt', u: null };
+        if (isLevered) {
+          const availForDebt = cEnd - k - frictionUsd;
+          if (availForDebt <= ZERO_EPS) {
+            netZeroSol = { status: 'below_base', u: null };
+          } else {
+            const rNetBe = Math.log(availForDebt / d0) / tYears;
+            netZeroSol = utilForBorrowRate(rNetBe, p);
+          }
+        }
+
+        return {
+          rates, L, isLevered, k, c0, d0, ltv0,
+          grossApr, frictionUsd, netUsd, netApr,
+          hf0, hfMargin, hfState, carryInverted, tLiqDays, crossedBeforeExit,
+          invertSol, grossZeroTargetRb, grossZeroSol, netZeroSol
+        };
+      }
+
+      function readParams() {
+        return {
+          kink: parseFloat(el('inKink').value) / 100,
+          util: parseFloat(el('inUtil').value) / 100,
+          base: parseFloat(el('inBase').value) / 100,
+          slope1: parseFloat(el('inSlope1').value) / 100,
+          slope2: parseFloat(el('inSlope2').value) / 100,
+          rf: parseFloat(el('inRf').value) / 100,
+          supCap: parseFloat(el('inSupCap').value),
+          days: parseFloat(el('inDays').value),
+          fixedFee: parseFloat(el('inFixedFee').value),
+          opp: parseFloat(el('inOpp').value) / 100,
+          loopCap: parseFloat(el('inLoopCap').value),
+          lev: parseFloat(el('inLev').value),
+          colYield: parseFloat(el('inColYield').value) / 100,
+          lt: parseFloat(el('inLt').value) / 100,
+          loopSlip: parseFloat(el('inLoopSlip').value) / 100,
+          loopGas: parseFloat(el('inLoopGas').value),
+          depeg: parseFloat(el('inDepeg').value) / 100
+        };
+      }
+
+      function drawRateChart(p, cur) {
+        const ctx = rateCtx;
+        const w = rateCanvas.width;
+        const h = rateCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const padL = 64;
+        const padR = 24;
+        const padT = 34;
+        const padB = 42;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+
+        const samples = [];
+        for (let i = 0; i <= 200; i++) {
+          samples.push(evalRatesAt(i / 200, p));
+        }
+
+        // Dynamic Y-axis scaling so extreme APY never silently clips
+        const maxBorrowApy = samples[samples.length - 1].rBorrowApy;
+        const yMax = Math.max(cur.rAtMax * 1.12, maxBorrowApy * 1.06, 0.20);
+        const xToPx = u => padL + u * plotW;
+        const yToPx = r => padT + ((yMax - Math.max(0, r)) / yMax) * plotH;
+
+        const kinkX = xToPx(p.kink);
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.11)';
+        ctx.fillRect(kinkX, padT, padL + plotW - kinkX, plotH);
+
+        ctx.strokeStyle = '#243049';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const r = (i / 4) * yMax;
+          const y = yToPx(r);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText((r * 100).toFixed(0) + '%', padL - 8, y + 4);
+        }
+        [0, 0.25, 0.5, 0.75, 0.9, 1.0].forEach(u => {
+          const x = xToPx(u);
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText((u * 100).toFixed(0) + '%', x, h - 18);
+        });
+
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(kinkX, padT);
+        ctx.lineTo(kinkX, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '600 11px "JetBrains Mono", Consolas, monospace';
+        ctx.textAlign = kinkX > w - 120 ? 'right' : 'left';
+        ctx.fillText(`Kink ${(p.kink * 100).toFixed(0)}%`, kinkX + (kinkX > w - 120 ? -6 : 6), padT + 14);
+
+        function plotCurve(key, color, dashed) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = dashed ? 1.7 : 2.5;
+          if (dashed) ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          samples.forEach((s, idx) => {
+            const x = xToPx(s.u);
+            const y = yToPx(s[key]);
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          if (dashed) ctx.setLineDash([]);
+        }
+
+        plotCurve('rBorrowApy', 'rgba(251, 113, 133, 0.65)', true);
+        plotCurve('rBorrow', '#fb7185', false);
+        plotCurve('rSupply', '#34d399', false);
+
+        const curX = xToPx(p.util);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(curX, padT);
+        ctx.lineTo(curX, padT + plotH);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath();
+        ctx.arc(curX, yToPx(cur.rBorrow), 4.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath();
+        ctx.arc(curX, yToPx(cur.rSupply), 4.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'left';
+        const lx = padL;
+        ctx.fillStyle = '#fb7185';
+        ctx.fillRect(lx, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText('借款名义 APR', lx + 16, 16);
+
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.7)';
+        ctx.fillRect(lx + 114, 11, 12, 2);
+        ctx.fillStyle = '#93a4be';
+        ctx.fillText('借款连续复利 APY', lx + 130, 16);
+
+        ctx.fillStyle = '#34d399';
+        ctx.fillRect(lx + 252, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText('存款名义 APR', lx + 268, 16);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(lx + 368, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText(`当前 U=${(p.util * 100).toFixed(1)}%`, lx + 384, 16);
+
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.30)';
+        ctx.fillRect(lx + 498, 7, 12, 10);
+        ctx.fillStyle = '#93a4be';
+        ctx.fillText('红影：拐点以上 Slope₂ 惩罚区', lx + 514, 16);
+      }
+
+      function drawLoopChart(p, curLoop) {
+        const ctx = loopCtx;
+        const w = loopCanvas.width;
+        const h = loopCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const padL = 70;
+        const padR = 24;
+        const padT = 34;
+        const padB = 42;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+
+        const samples = [];
+        for (let i = 0; i <= 200; i++) {
+          const u = i / 200;
+          samples.push({ u, res: evalLoopAt(u, p) });
+        }
+
+        // Dynamic Y-axis covering full range without silent truncation
+        const allVals = samples.flatMap(s => [s.res.grossApr, s.res.netApr]);
+        const rawMax = Math.max(...allVals, p.colYield + 0.05, 0.15);
+        const rawMin = Math.min(...allVals, -0.15);
+        const span = Math.max(0.3, rawMax - rawMin);
+        const yMax = rawMax + span * 0.08;
+        const yMin = rawMin - span * 0.08;
+
+        const xToPx = u => padL + u * plotW;
+        const yToPx = v => padT + ((yMax - v) / (yMax - yMin)) * plotH;
+
+        if (curLoop.isLevered) {
+          const uInv = curLoop.invertSol.status === 'ok' ? curLoop.invertSol.u : (curLoop.invertSol.status === 'below_base' ? 0 : 1);
+          const uGross0 = curLoop.grossZeroSol.status === 'ok' ? curLoop.grossZeroSol.u : (curLoop.grossZeroSol.status === 'below_base' ? 0 : 1);
+          if (uInv < uGross0) {
+            ctx.fillStyle = 'rgba(251, 191, 36, 0.10)';
+            ctx.fillRect(xToPx(uInv), padT, xToPx(uGross0) - xToPx(uInv), plotH);
+          }
+          if (uGross0 < 1) {
+            ctx.fillStyle = 'rgba(251, 113, 133, 0.13)';
+            ctx.fillRect(xToPx(uGross0), padT, xToPx(1) - xToPx(uGross0), plotH);
+          }
+        }
+
+        ctx.strokeStyle = '#243049';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const v = yMin + (i / 4) * (yMax - yMin);
+          const y = yToPx(v);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText((v * 100).toFixed(0) + '%', padL - 8, y + 4);
+        }
+        [0, 0.25, 0.5, 0.75, 0.9, 1.0].forEach(u => {
+          const x = xToPx(u);
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+
+          ctx.fillStyle = '#93a4be';
+          ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText((u * 100).toFixed(0) + '%', x, h - 18);
+        });
+
+        const zeroY = yToPx(0);
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(padL, zeroY);
+        ctx.lineTo(w - padR, zeroY);
+        ctx.stroke();
+
+        const baseY = yToPx(p.colYield);
+        ctx.strokeStyle = 'rgba(147, 164, 190, 0.75)';
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(padL, baseY);
+        ctx.lineTo(w - padR, baseY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const kinkX = xToPx(p.kink);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(kinkX, padT);
+        ctx.lineTo(kinkX, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        function plotLoopCurve(key, color) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          samples.forEach((s, idx) => {
+            const x = xToPx(s.u);
+            const y = yToPx(s.res[key]);
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+        plotLoopCurve('grossApr', '#34d399');
+        plotLoopCurve('netApr', '#fbbf24');
+
+        const curX = xToPx(p.util);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(curX, padT);
+        ctx.lineTo(curX, padT + plotH);
+        ctx.stroke();
+
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath();
+        ctx.arc(curX, yToPx(curLoop.grossApr), 4.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(curX, yToPx(curLoop.netApr), 4.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+        ctx.textAlign = 'left';
+        const lx = padL;
+        ctx.fillStyle = '#34d399';
+        ctx.fillRect(lx, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText('瞬时毛年化', lx + 16, 16);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(lx + 96, 11, 12, 3);
+        ctx.fillStyle = '#e6edf7';
+        ctx.fillText(`${p.days}天扣摩擦/折价净年化`, lx + 112, 16);
+
+        ctx.fillStyle = '#93a4be';
+        ctx.fillRect(lx + 278, 11, 12, 2);
+        ctx.fillText(`不加杠杆 y_col (${(p.colYield * 100).toFixed(1)}%)`, lx + 294, 16);
+
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.35)';
+        ctx.fillRect(lx + 468, 7, 12, 10);
+        ctx.fillStyle = '#93a4be';
+        ctx.fillText('黄影：边际负利差 ｜ 红影：毛年化转负区', lx + 484, 16);
+      }
+
+      function render() {
+        const p = readParams();
+        const r = evalRatesAt(p.util, p);
+        const loop = evalLoopAt(p.util, p);
+
+        // Labels
+        el('valKink').textContent = `${(p.kink * 100).toFixed(0)}%`;
+        el('valUtil').textContent = `${(p.util * 100).toFixed(1)}%`;
+        el('valBase').textContent = `${(p.base * 100).toFixed(2)}%`;
+        el('valSlope1').textContent = `${(p.slope1 * 100).toFixed(1)}%`;
+        el('valSlope2').textContent = `${(p.slope2 * 100).toFixed(0)}%`;
+        el('valRf').textContent = `${(p.rf * 100).toFixed(0)}%`;
+        el('valSupCap').textContent = fmtUsd(p.supCap, 0);
+        el('valDays').textContent = `${p.days} 天`;
+        el('valFixedFee').textContent = fmtUsd(p.fixedFee, 0);
+        el('valOpp').textContent = `${(p.opp * 100).toFixed(1)}%`;
+
+        el('valLoopCap').textContent = fmtUsd(p.loopCap, 0);
+        el('valLev').textContent = `${p.lev.toFixed(1)}x (LTV ${(loop.ltv0 * 100).toFixed(1)}%)`;
+        el('valColYield').textContent = `${(p.colYield * 100).toFixed(1)}%`;
+        el('valLt').textContent = `${(p.lt * 100).toFixed(0)}%`;
+        el('valLoopSlip').textContent = loop.isLevered ? `${(p.loopSlip * 100).toFixed(2)}%` : `${(p.loopSlip * 100).toFixed(2)}%（1.0x 不启用）`;
+        el('valLoopGas').textContent = loop.isLevered ? fmtUsd(p.loopGas, 0) : `${fmtUsd(p.loopGas, 0)}（1.0x 不启用）`;
+        el('inLoopSlip').disabled = !loop.isLevered;
+        el('inLoopGas').disabled = !loop.isLevered;
+        el('valDepeg').textContent = `${(p.depeg * 100).toFixed(1)}%`;
+
+        // Simulator 1: Supply-side math
+        const grossSupUsd = p.supCap * r.rSupply * (p.days / 365);
+        const oppCostUsd = p.supCap * p.opp * (p.days / 365);
+        const supCashNet = grossSupUsd - p.fixedFee;
+        const supExcessNet = supCashNet - oppCostUsd;
+        const spreadSupOpp = r.rSupply - p.opp;
+        const supBreakevenDays = (spreadSupOpp > ZERO_EPS && p.fixedFee > ZERO_EPS)
+          ? (p.fixedFee / (p.supCap * spreadSupOpp / 365))
+          : (spreadSupOpp > ZERO_EPS ? 0 : null);
+        const liqBuf = 1 - p.util;
+        const beTxt = fmtBreakevenDays(supBreakevenDays);
+
+        el('kpiBorrowRate').textContent = fmtPct(r.rBorrow, 2);
+        setNumClass(el('kpiBorrowRate'), r.aboveKink ? 'num-neg' : '');
+        el('kpiBorrowSub').textContent = `复利 APY ${fmtPct(r.rBorrowApy, 2)} ｜ ${r.aboveKink ? '已突破拐点惩罚区' : `缓坡区（拐点处 ${fmtPct(r.rAtKink, 2)}）`}`;
+
+        el('kpiSupplyRate').textContent = fmtPct(r.rSupply, 2);
+        setNumClass(el('kpiSupplyRate'), spreadSupOpp > ZERO_EPS ? 'num-pos' : 'num-warn');
+        const jumpTxt = Number.isFinite(r.slopeJump) ? `${r.slopeJump.toFixed(1)}x` : '∞';
+        el('kpiSupplySub').textContent = `协议抽水 ${fmtPct(r.rProtocolCut, 2)} ｜ 拐点前后边际斜率相差 ${jumpTxt}`;
+
+        el('kpiSupNet').textContent = fmtSignedUsd(supExcessNet);
+        setNumClass(el('kpiSupNet'), supExcessNet > ZERO_EPS ? 'num-pos' : (Math.abs(supExcessNet) <= ZERO_EPS ? 'num-warn' : 'num-neg'));
+        el('kpiSupNetSub').textContent = `毛息 ${fmtUsd(grossSupUsd)} ｜ 固定费 ${fmtUsd(p.fixedFee, 0)} ｜ ${supBreakevenDays === null ? beTxt : '回本需 ' + beTxt}`;
+
+        el('kpiLiqBuf').textContent = fmtPct(liqBuf, 1);
+        if (p.util >= 0.9999) {
+          setNumClass(el('kpiLiqBuf'), 'num-neg');
+          el('kpiLiqBufSub').textContent = '原有可取现金归零：老存款无法立即足额赎回';
+        } else if (p.util >= 0.98) {
+          setNumClass(el('kpiLiqBuf'), 'num-neg');
+          el('kpiLiqBufSub').textContent = '极度紧张：大额存款人已面临取款挤兑';
+        } else if (r.aboveKink) {
+          setNumClass(el('kpiLiqBuf'), 'num-warn');
+          el('kpiLiqBufSub').textContent = '已越过拐点，高息正吸引外部资金流入';
+        } else {
+          setNumClass(el('kpiLiqBuf'), 'num-pos');
+          el('kpiLiqBufSub').textContent = '缓冲充足 ｜ 处于拐点以下缓坡区';
+        }
+
+        const supBanner = el('supplyBanner');
+        if (p.util >= 0.9999) {
+          supBanner.className = 'callout callout-danger';
+          supBanner.innerHTML = `<strong>100% 利用率取款挤兑告警（固定 U 模型）</strong>：当前存款名义利率飙升至 <strong>${fmtPct(r.rSupply, 2)}</strong>（借款复利 APY <strong>${fmtPct(r.rBorrowApy, 2)}</strong>），但池内原有可取现金已降至 <strong>0.0%</strong>，老存款无法立即足额赎回。现实中新增存入资金 <code>K</code> 会即时增加可用现金并将利用率稀释为 <code>D/(D+K)</code>，但在挤兑窗口下该新现金极易被排队提款或新借款迅速消耗。`;
+        } else if (supExcessNet < -ZERO_EPS) {
+          supBanner.className = 'callout callout-danger';
+          const reason = spreadSupOpp <= ZERO_EPS
+            ? `存款利率 <code>${fmtPct(r.rSupply, 2)}</code> 本身低于或等于机会成本 <code>${fmtPct(p.opp, 1)}</code>`
+            : `持仓 <code>${p.days}</code> 天短于固定摩擦回本天数 <code>${beTxt}</code>`;
+          supBanner.innerHTML = `<strong>供给方摩擦倒挂（超额净亏 ${fmtUsd(Math.abs(supExcessNet))}）</strong>：${reason}。扣除 <code>${fmtUsd(p.fixedFee, 0)}</code> 固定费用与 <code>${fmtUsd(oppCostUsd)}</code> 机会成本后，搬砖追高息反而不如留在常规低摩擦池。`;
+        } else if (Math.abs(supExcessNet) <= ZERO_EPS) {
+          supBanner.className = 'callout callout-warn';
+          supBanner.innerHTML = `<strong>供给方恰好收支相抵（超额净利 $0）</strong>：当前存款利率 <code>${fmtPct(r.rSupply, 2)}</code> 与机会成本 <code>${fmtPct(p.opp, 1)}</code> 及固定摩擦 <code>${fmtUsd(p.fixedFee, 0)}</code> 完全抵消，尚不具备追高息的超额激励。`;
+        } else if (p.util >= 0.98) {
+          supBanner.className = 'callout callout-warn';
+          supBanner.innerHTML = `<strong>高息伴随挤兑红线（${p.days} 天超额净利 ${fmtSignedUsd(supExcessNet)}）</strong>：当前利用率已达 <code>${fmtPct(p.util, 1)}</code>，剩余可取缓冲不足 <code>2%</code>。虽然账面超额收益显著（回本需 <code>${beTxt}</code>），但随时可能触及 100% 挤兑，仅适合可承受赎回延迟的非刚性闲钱。`;
+        } else if (r.aboveKink) {
+          supBanner.className = 'callout';
+          supBanner.innerHTML = `<strong>拐点高息红利窗口（${p.days} 天超额净利 ${fmtSignedUsd(supExcessNet)}）</strong>：利用率突破 <code>${(p.kink * 100).toFixed(0)}%</code> 拐点触发 <code>Slope₂</code>，存款利率跃升至 <strong>${fmtPct(r.rSupply, 2)}</strong>，覆盖 <code>${fmtUsd(p.fixedFee, 0)}</code> 进出摩擦与 <code>${fmtPct(p.opp, 1)}</code> 机会成本（回本需 <code>${beTxt}</code>）。注意该高息通常具强均值回归特征，且大额资金入池会稀释利用率。`;
+        } else {
+          supBanner.className = 'callout';
+          supBanner.innerHTML = `<strong>缓坡常规态（${p.days} 天超额净利 ${fmtSignedUsd(supExcessNet)}）</strong>：池利用率位于 <code>${(p.kink * 100).toFixed(0)}%</code> 拐点以下，利率随利用率平缓变化（每 +1% 利用率仅升 <code>${r.slopeBefore.toFixed(3)}%</code>），池内留有 <code>${fmtPct(liqBuf, 1)}</code> 取款缓冲。`;
+        }
+
+        // Simulator 2: Looping KPIs
+        function fmtSolUtil(sol) {
+          if (sol.status === 'no_debt') return '无杠杆';
+          if (sol.status === 'below_base' || sol.status === 'no_solution') return '0% 即亏损';
+          if (sol.status === 'above_max') return '曲线上限内未触发';
+          return fmtPct(sol.u, 2);
+        }
+
+        el('kpiLoopApr').textContent = fmtSignedPct(loop.grossApr, 2);
+        const loopAprCls = (!loop.crossedBeforeExit && loop.netUsd > ZERO_EPS && !loop.carryInverted)
+          ? 'num-pos'
+          : (!loop.crossedBeforeExit && loop.netUsd > ZERO_EPS ? 'num-warn' : 'num-neg');
+        setNumClass(el('kpiLoopApr'), loopAprCls);
+
+        if (loop.crossedBeforeExit) {
+          const crossHint = loop.hfState === 'liquidatable'
+            ? '已可清算（未计罚金理论值）'
+            : `第 ${fmtDuration(loop.tLiqDays)} 先触线（假设未清算理论值）`;
+          el('kpiLoopNetSub').textContent = `${p.days} 天理论净值 ${fmtSignedUsd(loop.netUsd)} ｜ ${crossHint}`;
+        } else {
+          el('kpiLoopNetSub').textContent = `${p.days} 天扣摩擦/折价净利 ${fmtSignedUsd(loop.netUsd)}（折合 ${fmtSignedPct(loop.netApr, 1)} ｜ 摩擦 ${fmtUsd(loop.frictionUsd)}）`;
+        }
+
+        el('kpiInvertUtil').textContent = fmtSolUtil(loop.invertSol);
+        setNumClass(el('kpiInvertUtil'), loop.carryInverted ? 'num-neg' : (!loop.isLevered ? '' : 'num-pos'));
+        el('kpiZeroUtilSub').textContent = !loop.isLevered
+          ? '当前 1.0x 无借款，不承担借款利率反转风险'
+          : `瞬时毛归零 ${fmtSolUtil(loop.grossZeroSol)} ｜ ${p.days}天净归零 ${fmtSolUtil(loop.netZeroSol)}`;
+
+        if (!loop.isLevered) {
+          el('kpiHf').textContent = '无债务 (∞)';
+          setNumClass(el('kpiHf'), 'num-pos');
+          el('kpiHfSub').textContent = `1.0x 纯现货持仓（抵押 ${fmtUsd(loop.c0 * (1 - p.depeg), 0)} / 债务 $0）`;
+        } else {
+          el('kpiHf').textContent = loop.hf0.toFixed(3);
+          const hfCls = loop.hfState === 'liquidatable'
+            ? 'num-neg'
+            : (loop.hfState === 'at_threshold' || loop.hf0 < 1.08 ? 'num-warn' : 'num-pos');
+          setNumClass(el('kpiHf'), hfCls);
+          if (loop.hfState === 'liquidatable') {
+            el('kpiHfSub').textContent = `HF < 1 已进入可清算状态（折价后抵押 ${fmtUsd(loop.c0 * (1 - p.depeg), 0)} / 债务 ${fmtUsd(loop.d0, 0)}）`;
+          } else if (loop.hfState === 'at_threshold') {
+            el('kpiHfSub').textContent = `恰好触及清算临界线 HF = 1.000（缓冲 0.0%，尚未 < 1）`;
+          } else {
+            el('kpiHfSub').textContent = `距清算安全垫 ${(loop.hfMargin * 100).toFixed(1)}%（折价后抵押 ${fmtUsd(loop.c0 * (1 - p.depeg), 0)} / 债务 ${fmtUsd(loop.d0, 0)}）`;
+          }
+        }
+
+        if (!loop.isLevered) {
+          el('kpiTliq').textContent = '无借贷清算';
+          setNumClass(el('kpiTliq'), 'num-pos');
+          el('kpiTliqSub').textContent = '未开启借贷杠杆（仍须关注抵押品脱锚与协议风险）';
+        } else if (loop.hfState === 'liquidatable') {
+          el('kpiTliq').textContent = '0 天（已可清算）';
+          setNumClass(el('kpiTliq'), 'num-neg');
+          el('kpiTliqSub').textContent = `HF(0) = ${loop.hf0.toFixed(3)} < 1，满足 Aave V3 清算触发条件`;
+        } else if (loop.hfState === 'at_threshold') {
+          if (loop.carryInverted) {
+            el('kpiTliq').textContent = '临界（即时跌破）';
+            setNumClass(el('kpiTliq'), 'num-neg');
+            el('kpiTliqSub').textContent = `HF = 1.000 且 R_b > y_col，任意微小时间即跌破 1 进入可清算`;
+          } else {
+            el('kpiTliq').textContent = '临界（HF = 1）';
+            setNumClass(el('kpiTliq'), 'num-warn');
+            el('kpiTliqSub').textContent = `当前 R_b ≤ y_col 令 HF 缓步回升，但缓冲为 0%，任何折价即触发清算`;
+          }
+        } else if (loop.tLiqDays === null) {
+          el('kpiTliq').textContent = '无利率衰减';
+          setNumClass(el('kpiTliq'), 'num-pos');
+          el('kpiTliqSub').textContent = `当前 R_b (${fmtPct(r.rBorrow, 2)}) ≤ y_col (${fmtPct(p.colYield, 1)})，纯利率不侵蚀 HF`;
+        } else {
+          el('kpiTliq').textContent = fmtDuration(loop.tLiqDays);
+          setNumClass(el('kpiTliq'), loop.tLiqDays < 15 ? 'num-neg' : 'num-warn');
+          el('kpiTliqSub').textContent = loop.crossedBeforeExit
+            ? `早于 ${p.days} 天持仓期结束！按利差 -${fmtPct(r.rBorrow - p.colYield, 2)} 连续复利滚债触线`
+            : `按当前利差 -${fmtPct(r.rBorrow - p.colYield, 2)} 连续复利滚债耗尽 HF`;
+        }
+
+        const loopBanner = el('loopBanner');
+        if (!loop.isLevered) {
+          loopBanner.className = p.depeg > ZERO_EPS ? 'callout callout-warn' : 'callout';
+          loopBanner.innerHTML = p.depeg > ZERO_EPS
+            ? `<strong>无杠杆现货模式（1.0x，含 ${(p.depeg * 100).toFixed(1)}% 抵押品折价）</strong>：不承担借款利率风险，但因抵押品出现 <code>${(p.depeg * 100).toFixed(1)}%</code> 二级折价，<code>${p.days}</code> 天净收益为 <strong>${fmtSignedUsd(loop.netUsd)}</strong>；无杠杆仍须防范抵押品脱锚与底层协议风险。`
+            : `<strong>无杠杆现货模式（1.0x）</strong>：不借入债务，不承担借款利率反转与清算风险（抵押品基础年化 <strong>${fmtPct(p.colYield, 1)}</strong>，仍须承担抵押品及底层协议本身风险）。调高杠杆倍数 <code>L</code> 可对比加杠杆的收益放大与拐点反噬边界。`;
+        } else if (loop.hfState === 'liquidatable') {
+          loopBanner.className = 'callout callout-danger';
+          loopBanner.innerHTML = `<strong>已进入可清算状态告警（HF(0) = ${loop.hf0.toFixed(3)} &lt; 1.00）</strong>：当前 <code>${p.lev.toFixed(1)}x</code> 杠杆（初始 LTV <code>${(loop.ltv0 * 100).toFixed(1)}%</code>）叠加 <code>${(p.depeg * 100).toFixed(1)}%</code> 折价已满足 Aave V3 <code>HF &lt; 1</code> 清算触发条件（实际执行仍受清算竞价与 Gas 影响）。上方 <code>${p.days}</code> 天净值仅为假设未被清算的理论外推，严禁以此参数运行。`;
+        } else if (loop.hfState === 'at_threshold') {
+          loopBanner.className = loop.carryInverted ? 'callout callout-danger' : 'callout callout-warn';
+          loopBanner.innerHTML = loop.carryInverted
+            ? `<strong>清算临界线跌破告警（HF(0) = 1.000 且 R_b &gt; y_col）</strong>：仓位恰好卡在 <code>HF = 1.000</code> 临界线，由于当前借款利率高于抵押品收益，任意微小计息时间都会使 <code>HF</code> 跌破 <code>1</code> 进入可清算状态，上方 <code>${p.days}</code> 天净值仅为假设未被清算的理论值。`
+            : `<strong>清算临界线预警（HF(0) = 1.000，安全垫 0.0%）</strong>：按 Aave V3 <code>ValidationLogic.sol</code> 规则，<code>HF = 1</code> 尚未满足 <code>HF &lt; 1</code> 可清算条件，且当前正利差会令 <code>HF</code> 缓步回升；但缓冲为零，任何微小预言机折价或利率上行都将立刻触发可清算。`;
+        } else if (loop.crossedBeforeExit) {
+          loopBanner.className = 'callout callout-danger';
+          loopBanner.innerHTML = `<strong>持仓期跨越清算线告警（第 ${fmtDuration(loop.tLiqDays)} 触及清算线，早于 ${p.days} 天持仓结束）</strong>：当前借款利率 <code>${fmtPct(r.rBorrow, 2)}</code> 连续复利滚债将在持仓结束前耗尽健康因子缓冲。上方展示的 <code>${p.days}</code> 天净值（<code>${fmtSignedUsd(loop.netUsd)}</code>）仅为<strong>假设未被清算的理论外推值</strong>，实盘会在触线后即面临清算罚金与强制平仓损耗。`;
+        } else if (loop.grossApr < -ZERO_EPS) {
+          loopBanner.className = 'callout callout-danger';
+          loopBanner.innerHTML = `<strong>循环贷深度反噬（瞬时毛年化 ${fmtSignedPct(loop.grossApr, 2)}）</strong>：借款利率 <code>${fmtPct(r.rBorrow, 2)}</code> 已超过瞬时毛归零线 <code>${fmtPct(loop.grossZeroTargetRb, 2)}</code>，若持续 <code>${p.days}</code> 天扣摩擦/折价净亏 <strong>${fmtUsd(Math.abs(loop.netUsd))}</strong>，且健康因子将在 <strong>${fmtDuration(loop.tLiqDays)}</strong> 后触及清算线！须尽快降杠杆或偿还债务。`;
+        } else if (loop.carryInverted) {
+          loopBanner.className = 'callout callout-warn';
+          loopBanner.innerHTML = `<strong>隐蔽陷阱：边际利差已倒挂且 HF 正在衰减</strong>：虽然瞬时毛年化仍为 <code>${fmtSignedPct(loop.grossApr, 2)}</code>（低于不加杠杆的 <code>${fmtPct(p.colYield, 1)}</code>），但因借款利率 <code>${fmtPct(r.rBorrow, 2)}</code> 已高于抵押品收益 <code>${fmtPct(p.colYield, 1)}</code>，每多留 1 倍杠杆都在倒贴利息，且健康因子正按 <strong>${fmtDuration(loop.tLiqDays)}</strong> 倒计时向 <code>1.0</code> 滑落。`;
+        } else if (loop.netUsd < -ZERO_EPS) {
+          loopBanner.className = 'callout callout-warn';
+          loopBanner.innerHTML = `<strong>正毛利差但被摩擦或折价反噬（${p.days} 天净亏 ${fmtUsd(Math.abs(loop.netUsd))}）</strong>：虽然瞬时毛年化为 <code>${fmtSignedPct(loop.grossApr, 2)}</code>，但计入 <strong>${fmtUsd(loop.frictionUsd)}</strong> 往返摩擦与 <code>${(p.depeg * 100).toFixed(1)}%</code> 退出折价后，<code>${p.days}</code> 天实际净亏（该周期净归零线 <code>${fmtSolUtil(loop.netZeroSol)}</code>）。`;
+        } else {
+          loopBanner.className = 'callout';
+          loopBanner.innerHTML = `<strong>正利差循环贷区间（${p.days} 天扣摩擦/折价净赚 ${fmtSignedUsd(loop.netUsd)}）</strong>：当前 <code>${p.lev.toFixed(1)}x</code> 杠杆将瞬时毛年化放大至 <strong>${fmtSignedPct(loop.grossApr, 2)}</strong>（摊销摩擦后折合 <code>${fmtSignedPct(loop.netApr, 1)}</code>）。牢记三条红线：边际反噬 <strong>${fmtSolUtil(loop.invertSol)}</strong>、瞬时毛归零 <strong>${fmtSolUtil(loop.grossZeroSol)}</strong>、<code>${p.days}</code> 天净归零 <strong>${fmtSolUtil(loop.netZeroSol)}</strong>。`;
+        }
+
+        drawRateChart(p, r);
+        drawLoopChart(p, loop);
+      }
+
+      function applyPreset(key) {
+        const cfg = PRESETS[key];
+        if (!cfg) return;
+        el('valPreset').textContent = cfg.label;
+        el('inKink').value = String(cfg.kink);
+        el('inUtil').value = String(cfg.util);
+        el('inBase').value = String(cfg.base);
+        el('inSlope1').value = String(cfg.slope1);
+        el('inSlope2').value = String(cfg.slope2);
+        el('inRf').value = String(cfg.rf);
+        el('inSupCap').value = String(cfg.supCap);
+        el('inDays').value = String(cfg.days);
+        el('inFixedFee').value = String(cfg.fixedFee);
+        el('inOpp').value = String(cfg.opp);
+        el('inLoopCap').value = String(cfg.loopCap);
+        el('inLev').value = String(cfg.lev);
+        el('inColYield').value = String(cfg.colYield);
+        el('inLt').value = String(cfg.lt);
+        el('inLoopSlip').value = String(cfg.loopSlip);
+        el('inLoopGas').value = String(cfg.loopGas);
+        el('inDepeg').value = String(cfg.depeg);
+        render();
+      }
+
+      el('inPreset').addEventListener('change', e => {
+        if (e.target.value !== 'custom') {
+          applyPreset(e.target.value);
+        } else {
+          el('valPreset').textContent = '自定义';
+          render();
+        }
+      });
+
+      sliderIds.forEach(id => {
+        el(id).addEventListener('input', () => {
+          el('inPreset').value = 'custom';
+          el('valPreset').textContent = '自定义';
+          render();
+        });
+      });
+
+      applyPreset('healthy_88');
+    })();
+  </script>
+</body>
+</html>
